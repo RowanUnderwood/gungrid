@@ -1,0 +1,33 @@
+# Playtest notes, 27 December 2026 (second pass)
+
+## Match logs
+Each skirmish writes two files to `playtests/`, updated every 30 seconds:
+- **`DATE-SEED.md`**: summary of about 4,000 characters. Income, bank, cap, army and workers over time, events, the largest fights with value lost, results per design, purchases, idle worker time, time in the designer. Read this first.
+- **`DATE-SEED.jsonl`**: seed and every command. `GunGrid.Headless replay FILE` runs the match again and checks it against the recording. `--from 300 --to 330` prints that window in detail.
+
+A replay is exact only on the same rules. Each log stores a fingerprint of the rules and the replay warns when it differs.
+
+## Results from automated matches
+| Check | Result |
+|---|---|
+| 1,000 AI-vs-AI matches | 488 : 496 by side, 16 undecided at 35 minutes (1.6%), median 11.0 minutes |
+| Tier 2 / Tier 3 reached (median) | 3.5 / 7.0 minutes |
+| Income, full main base without outposts | about 670 per minute |
+| Same 300 seeds twice | Identical results and state hashes |
+| Player who does nothing (8 seeds) | Always loses: 5.6 to 10.9 minutes, and once 30.5 (seed 1) |
+| Scripted player, one fixed design, no looting (3 seeds) | AI won 2 (10 and 31 minutes), 1 undecided at 40 |
+| 200 units, up to 2,674 projectiles, RTX 5090 desktop | 1.0 ms average, 1.9 ms worst, no frame over 16.7 ms in 10 seconds |
+
+Use by winners divided by use by losers, over 1,000 matches: Railgun 1.32, Chain 1.21 and Range 1.21 are highest; Crossfire 0.86 and Flamer 0.90 lowest; Siege Anchor 0.98, Sensor Mast 1.04. Correlation only.
+
+## Found and fixed in this pass
+- **One side earned 10% more.** Positions on whole numbers were rounded down when finding a path, which pointed the two mirrored sides at different tiles. A test now compares both sides.
+- Diagonal steps next to ramps were blocked on one side of the map only.
+- Two of the four river fords were closed by the map mirroring, so attacks had fewer routes than intended.
+- Range Extender worked on the gun, but units with mixed guns walked in to their shortest range. They now stay where most of their damage works.
+- Chain and Homing did nothing on Howitzer shells. Acid damage was overstated in the designer.
+
+## Open
+- Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
+- Never run: Linux and Windows ARM64 builds, Steam Deck, RTX Spark.
+- The AI can still need long to break a passive opponent on some seeds (seed 1: 30.5 minutes).

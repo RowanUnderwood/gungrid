@@ -1,0 +1,794 @@
+using Godot;
+using GunGrid.Sim;
+using NVec = System.Numerics.Vector2;
+
+namespace GunGrid.Game;
+
+/// <summary>Runs the simulation, handles input and owns the screens.</summary>
+public sealed partial class Main : Node3D
+{
+    public enum Mode { None, AttackMove, Place, Spawn }
+
+    public World W = null!;
+    public WorldView? View;
+    public Ui Ui = null!;
+    public Sfx Sfx = null!;
+    public Hud Hud = null!;
+    public DesignerPanel Designer = null!;
+    readonly List<Bot> _bots = [];
+    double _acc;
+    public bool Playing, Paused, SlowMo = true, ShopOpen, HelpOpen, EdgeScroll = true;
+    public int Me = 0;
+    public Team My => W.Teams[Me];
+    public readonly SortedSet<int> Sel = [];
+    public readonly Dictionary<int, HashSet<int>> Groups = [];
+    public Mode Cursor;
+    public string PlaceWhat = "";
+    public int PlaceDesign, SpawnTeam;
+    public Design? SpawnDesign;
+    Vector2? _drag;
+    ulong _lastClickAt, _lastGroupAt; int _lastClickId, _lastGroup;
+    bool _panning, _miniDrag;
+    public ulong Seed = 1;
+    readonly Dictionary<string, string> _args = [];
+
+    public override void _Ready()
+    {
+        foreach (var a in OS.GetCmdlineUserArgs()) { var kv = a.TrimStart('-').Split('=', 2); _args[kv[0]] = kv.Length > 1 ? kv[1] : "1"; }
+        if (_args.TryGetValue("bridge", out var port)) { new Bridge(int.TryParse(port, out int p) && p > 1 ? p : 7777).Run(); GetTree().Quit(); return; }
+
+        Sfx = new Sfx(); AddChild(Sfx);
+        var layer = new CanvasLayer(); AddChild(layer);
+        Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click") }; layer.AddChild(Ui);
+        Hud = new Hud(this); Designer = new DesignerPanel(this);
+        GetWindow().MinSize = new(640, 360);
+        Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
+        if (_args.ContainsKey("scene")) TestSetup();
+    }
+
+    // ---------------------------------------------------------------- games
+
+    MatchLog? _log; bool _wasDesigning;
+
+    /// <summary>
+    /// Match logs go in playtests/ next to the build/ folder of the project, or beside the program when it was copied elsewhere.
+    /// Never in Godot's user folder, which is on the system drive.
+    /// </summary>
+    static string LogFolder()
+    {
+        if (OS.HasFeature("editor")) return Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", "playtests"));
+        string beside = Path.GetDirectoryName(OS.GetExecutablePath())!;
+        for (var d = new DirectoryInfo(beside); d.Parent != null; d = d.Parent)
+            if (d.Name == "build" && Directory.Exists(Path.Combine(d.Parent.FullName, "sim"))) return Path.Combine(d.Parent.FullName, "playtests");
+        return Path.Combine(beside, "playtests");
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationWMCloseRequest || what == NotificationExitTree) _log?.Close();
+    }
+
+    public void Start(bool arena)
+    {
+        _log?.Close(); _log = null;
+        View?.QueueFree();
+        W = new World(new() { Seed = Seed, Arena = arena });
+        View = new WorldView(); AddChild(View); View.Load(W);
+        View.Reveal = arena;
+        _bots.Clear();
+        if (!arena) _bots.Add(new Bot(W, 1, Seed));
+        else GiveArenaModules();
+        Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
+        Designer.Close(); Hud.Reset();
+        if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + new NVec(3, -3);
+        if (My.HeroId != 0) Select([My.HeroId]);
+        Playing = true;
+        if (!arena && (!_args.ContainsKey("scene") || _args.ContainsKey("log"))) _log = new MatchLog(W, LogFolder(), "Player", "AI");
+        _wasDesigning = false;
+        if (arena) Designer.Open();
+    }
+
+    void GiveArenaModules()
+    {
+        foreach (var d in ModuleDb.All.Where(m => m.Drop))
+            for (int i = 0; i < d.Kind switch { ModuleKind.Weapon => 4, ModuleKind.Body => 2, _ => 2 }; i++) W.Give(My, d.Id, 5);
+    }
+
+    public void Send(Command c) { c.Team = Me; W.Submit(c); }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)Math.Min(delta, 0.1);
+        if (!Playing || View == null) { HoldMouse(); return; }
+        HoldMouse();
+        Scroll(dt);
+        if (_log != null)
+        {
+            if (Designer.IsOpen && !_wasDesigning) _log.DesignerOpens++;
+            if (Designer.IsOpen) _log.DesignerSeconds += dt; else if (Paused) _log.PausedSeconds += dt;
+        }
+        _wasDesigning = Designer.IsOpen;
+        bool slow = SlowMo && Designer.IsOpen;
+        // A paused arena still processes orders, so designs can be built and placed.
+        if (!Paused)
+        {
+            _acc += dt * (slow ? 0.25 : 1);
+            for (int n = 0; _acc >= World.Dt && n < 4; n++) { _acc -= World.Dt; Advance(); }
+            if (_acc > World.Dt) _acc = 0;
+        }
+        Sel.RemoveWhere(id => W.Find(id) == null);
+        View.Selected.Clear(); View.Selected.UnionWith(Sel);
+        View.Ground.UpdateFog(My, View.Reveal);
+        View.Frame(Math.Clamp((float)(_acc / World.Dt), 0, 1), Paused ? 0 : dt * (slow ? 0.25f : 1));
+        Markers();
+        View.EndFrame();
+        TestTick(delta);
+        if (_script != null && ++_scriptWait > 4) { _scriptWait = 0; if (!_script.MoveNext()) _script = null; }
+    }
+
+    void Advance()
+    {
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        int before = W.Winner;
+        foreach (var b in _bots) b.Step();
+        W.Step();
+        if (_log is { } log) { bool fine = log.Failure == null; log.Step(); if (fine && log.Failure != null) Hud.Say("Match log could not be saved: " + log.Failure); }
+        _lastAdvance = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+        foreach (var e in W.Entities)
+            if (e.Kind == Kind.Worker && e.Team == Me && e.Order.Type is OrderType.Idle or OrderType.Hold) _idleSince.TryAdd(e.Id, W.Tick); else _idleSince.Remove(e.Id);
+        View!.Consume(W.Events);
+        foreach (var e in W.Events)
+        {
+            if (e.Type == EventType.Message) { if (e.Team == Me) { Hud.Say(e.Text!); if (e.Text!.Contains("not", StringComparison.OrdinalIgnoreCase)) Sfx.Play("error"); } continue; }
+            if (e.Type == EventType.Deposit && e.Team == Me) Hud.Say("Banked: " + e.Text);
+            if (e.Type == EventType.Pickup && e.Team == Me) Hud.Say("Picked up " + e.Text);
+            if (e.Type == EventType.Produced && W.Find(e.Id) is { BornGroup: > 0 } u && u.Team == Me) Group(u.BornGroup).Add(u.Id);
+            // A copy joins every control group its original is in.
+            if (e.Type == EventType.Produced && e.Parent != 0 && e.Team == Me) foreach (var g in Groups.Values) if (g.Contains(e.Parent)) g.Add(e.Id);
+            if (!View.EventVisible(e.A)) continue;
+            float far = NVec.Distance(e.A, View.Focus), vol = -Math.Max(0, far - 10) * 0.9f;
+            if (vol < -30) continue;
+            string? s = e.Type switch
+            {
+                EventType.Shot => e.Damage.ToString().ToLowerInvariant(), EventType.Hit => "hit", EventType.Explosion => "blast", EventType.Death => "boom", EventType.Chain => "chain",
+                EventType.Crit => "crit", EventType.Chest => "chest", EventType.Pickup or EventType.Deposit when e.Team == Me => "pickup", EventType.Built or EventType.Produced when e.Team == Me => "built", _ => null,
+            };
+            if (s != null) Sfx.Play(s, vol);
+        }
+        if (before < 0 && W.Winner >= 0) Sfx.Play(W.Winner == Me ? "win" : "lose");
+    }
+
+    readonly Dictionary<int, int> _idleSince = [];
+    /// <summary>Workers with nothing to do. A moment's pause between two trips does not count.</summary>
+    public List<Entity> IdleWorkers => [.. W.Entities.Where(e => _idleSince.TryGetValue(e.Id, out int since) && W.Tick - since > 45)];
+    public void SelectIdle()
+    {
+        var idle = IdleWorkers;
+        if (idle.Count == 0) { Hud.Say("No idle workers"); return; }
+        if (Sel.SetEquals(idle.Select(e => e.Id))) Centre(idle.Take(1)); // again: go there
+        Select(idle.Select(e => e.Id));
+    }
+
+    public HashSet<int> Group(int n) { if (!Groups.TryGetValue(n, out var g)) Groups[n] = g = []; return g; }
+    public IEnumerable<Entity> Selected => Sel.Select(W.Find).OfType<Entity>();
+    public void Select(IEnumerable<int> ids, bool add = false) { if (!add) Sel.Clear(); Sel.UnionWith(ids); }
+
+    // ---------------------------------------------------------------- camera and markers
+
+    const int EdgeZone = 6;
+
+    /// <summary>
+    /// Keeps the pointer inside the window during play, so it can rest on the edge to scroll. Without this it slips out of a
+    /// window before the edge registers. It is let go for menus, the designer and whenever the window loses focus.
+    /// </summary>
+    bool Holding => EdgeScroll && Playing && !Paused && !Designer.IsOpen && W.Winner < 0 && (_args.ContainsKey("scene") ? _edgeTest : GetWindow().HasFocus());
+    bool _edgeTest;
+    void HoldMouse()
+    {
+        if (_args.ContainsKey("scene")) return; // tests must not catch the real pointer
+        var want = Holding ? Input.MouseModeEnum.Confined : Input.MouseModeEnum.Visible;
+        if (Input.MouseMode != want) Input.MouseMode = want;
+    }
+
+    void Scroll(float dt)
+    {
+        var v = Vector2.Zero;
+        if (!Designer.IsOpen)
+        {
+            if (Input.IsKeyPressed(Key.Left)) v.X--; if (Input.IsKeyPressed(Key.Right)) v.X++;
+            if (Input.IsKeyPressed(Key.Up)) v.Y--; if (Input.IsKeyPressed(Key.Down)) v.Y++;
+            var size = Ui.Size;
+            if (Holding && _drag == null && !_miniDrag)
+            {
+                float z = Ui.Hovering ? 2 : EdgeZone; // narrower over panels, so their buttons can be reached
+                if (Ui.Mouse.X < z) v.X--; if (Ui.Mouse.X >= size.X - z) v.X++;
+                if (Ui.Mouse.Y < z) v.Y--; if (Ui.Mouse.Y >= size.Y - z) v.Y++;
+            }
+        }
+        if (v != Vector2.Zero) View!.Pan(v.Normalized() * 420 * dt);
+    }
+
+    void Markers()
+    {
+        int ranged = 0;
+        foreach (var e in Selected)
+        {
+            if (e.Team != Me) continue;
+            if (e.IsBuilding && e.Rally is { } r) View!.Marker(r, 0.35f, Pal.LGreen);
+            if (e.Mounts.Length > 0 && ranged++ < 4) View!.Circle(e.Pos, e.Mounts.Max(g => g.Range), Pal.Grey);
+            if (e.Mobile && e.Order.Type is OrderType.Move or OrderType.AttackMove) View!.Marker(e.Order.Pos, 0.15f, e.Order.Type == OrderType.Move ? Pal.LGreen : Pal.LRed);
+        }
+        foreach (var (at, until, c) in _pings) { float left = (float)(until - Time.GetTicksMsec()) / 400f; if (left > 0) View!.Marker(at, 0.15f + left * 0.5f, c); }
+        _pings.RemoveAll(p => p.until <= Time.GetTicksMsec());
+        View!.Ghost(null, default);
+        foreach (var e in W.Entities)
+        {
+            if (e.Kind != Kind.Worker || e.Team != Me) continue;
+            foreach (var o in e.Queue.Prepend(e.Order))
+                if (o.Type == OrderType.Build && o.Target == 0) { View.Plan(BuildingMesh(o.Build, o.DesignId), o.Pos); View.Marker(o.Pos, World.BuildSize(o.Build) * 0.72f, Pal.Yellow); }
+        }
+        PlaceWhy = null;
+        if (Cursor is Mode.Place or Mode.Spawn && !Ui.Hovering)
+        {
+            var at = View.GroundAt(Ui.Mouse);
+            if (Cursor == Mode.Spawn && SpawnDesign != null) { View.Ghost(View.Models.Preview(SpawnDesign, SpawnTeam), at); return; }
+            int size = World.BuildSize(PlaceWhat);
+            at = Snap(at, size);
+            PlaceWhy = W.BuildProblem(Me, PlaceWhat, at);
+            View.Ghost(BuildingMesh(PlaceWhat, PlaceDesign), at);
+            View.Marker(at, size * 0.72f, PlaceWhy == null ? Pal.LGreen : Pal.LRed);
+            if (PlaceWhat == "turret" && My.Designs.TryGetValue(PlaceDesign, out var gun)) View.Circle(at, gun.Stats.MaxRange, Pal.Grey);
+        }
+    }
+
+    /// <summary>Why the building under the pointer cannot go there, or null.</summary>
+    public string? PlaceWhy;
+    Mesh BuildingMesh(string what, int design) => what == "turret" && My.Designs.TryGetValue(design, out var d) ? View!.Models.Preview(d, Me) : View!.Models.Named(what, Me);
+
+    readonly List<(NVec at, ulong until, Color c)> _pings = [];
+    void Ping(NVec at, Color c) => _pings.Add((at, Time.GetTicksMsec() + 400, c));
+
+    static NVec Snap(NVec p, int size) => size % 2 == 1 ? new(MathF.Floor(p.X) + 0.5f, MathF.Floor(p.Y) + 0.5f) : new(MathF.Round(p.X), MathF.Round(p.Y));
+
+    // ---------------------------------------------------------------- input
+
+    public override void _Input(InputEvent ev)
+    {
+        if (Ui == null) return;
+        Ui.Feed(ev);
+        if (!Playing || View == null) { if (ev is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F11 }) Borderless(); return; }
+        if (ev is InputEventKey { Pressed: true, Echo: false } k) { OnKey(k); return; }
+        if (ev is InputEventMouseMotion m)
+        {
+            if (_panning) View.Pan(-m.Relative);
+            if (_miniDrag && Hud.MinimapPoint(m.Position) is { } mp) View.Focus = mp;
+        }
+        if (ev is not InputEventMouseButton b) return;
+        var pos = b.Position;
+        if (b.ButtonIndex == MouseButton.Middle) { _panning = b.Pressed; return; }
+        if (b.ButtonIndex == MouseButton.Left && !b.Pressed)
+        {
+            _miniDrag = false;
+            if (_drag is { } start) { _drag = null; EndDrag(start, pos, b); }
+            return;
+        }
+        if (!b.Pressed) return;
+        if (Hud.MinimapPoint(pos) is { } spot && !Designer.IsOpen)
+        {
+            if (b.ButtonIndex == MouseButton.Left) { if (Cursor == Mode.AttackMove) { Order(CommandType.AttackMove, spot, b.ShiftPressed); Cursor = Mode.None; } else { _miniDrag = true; View.Focus = spot; } }
+            if (b.ButtonIndex == MouseButton.Right) Order(CommandType.Move, spot, b.ShiftPressed);
+            return;
+        }
+        if (Ui.Hovering || Designer.IsOpen) return;
+        if (b.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown)
+        {
+            View.ViewHeight = Math.Clamp(View.ViewHeight + (b.ButtonIndex == MouseButton.WheelUp ? -1 : 1), 9, 22);
+            return;
+        }
+        var ground = View.GroundAt(pos);
+        if (b.ButtonIndex == MouseButton.Left)
+        {
+            switch (Cursor)
+            {
+                case Mode.AttackMove:
+                    if (Pick(pos) is { } foe && foe.Team != Me && foe.Targetable) { Send(new() { Type = CommandType.Attack, Units = [.. Sel], Target = foe.Id, Queue = b.ShiftPressed }); Ping(foe.Pos, Pal.LRed); }
+                    else Order(CommandType.AttackMove, ground, b.ShiftPressed);
+                    if (!b.ShiftPressed) Cursor = Mode.None;
+                    return;
+                case Mode.Place:
+                    var at = Snap(ground, World.BuildSize(PlaceWhat));
+                    if (W.BuildProblem(Me, PlaceWhat, at) is { } why) { Hud.Say(why); Sfx.Play("error"); return; }
+                    // The simulation picks the least busy worker, so Shift-clicks are shared out.
+                    int[] crew = [.. Selected.Where(e => e.Kind == Kind.Worker && e.Team == Me).Select(e => e.Id)];
+                    if (crew.Length > 0) { Send(new() { Type = CommandType.Build, Units = crew, Text = PlaceWhat, Arg = PlaceDesign, X = at.X, Y = at.Y, Queue = b.ShiftPressed }); Sfx.Play("place"); Ping(at, Pal.LGreen); }
+                    if (!b.ShiftPressed) Cursor = Mode.None;
+                    return;
+                case Mode.Spawn when SpawnDesign != null:
+                    W.SpawnUnit(SpawnTeam, SpawnDesign, ground, SpawnTeam == 0 ? -0.78f : 2.3f);
+                    Sfx.Play("place");
+                    if (!b.ShiftPressed) Cursor = Mode.None;
+                    return;
+            }
+            _drag = pos;
+        }
+        else if (b.ButtonIndex == MouseButton.Right)
+        {
+            if (Cursor != Mode.None) { Cursor = Mode.None; return; }
+            SmartOrder(pos, ground, b.ShiftPressed);
+        }
+    }
+
+    public Entity? Pick(Vector2 at)
+    {
+        Entity? best = null; float score = float.MaxValue;
+        foreach (var e in W.Entities)
+        {
+            if (!View!.Shown(e)) continue;
+            float r = Math.Max(9, (e.Footprint > 0 ? e.Footprint * 0.62f : e.Radius + 0.1f) * View.PixelsPerUnit);
+            float d = View.ScreenOf(e, e.Footprint > 0 ? 0.5f : 0.3f).DistanceTo(at);
+            if (d > r) continue;
+            d = d / r + (e.IsBuilding ? 0.6f : 0);
+            if (d < score) { score = d; best = e; }
+        }
+        return best;
+    }
+
+    void EndDrag(Vector2 a, Vector2 b, InputEventMouseButton ev)
+    {
+        if (a.DistanceTo(b) < 5)
+        {
+            var e = Pick(b);
+            if (e == null) { if (!ev.ShiftPressed) Sel.Clear(); return; }
+            bool twice = e.Id == _lastClickId && Time.GetTicksMsec() - _lastClickAt < 350;
+            _lastClickId = e.Id; _lastClickAt = Time.GetTicksMsec();
+            if ((twice || ev.CtrlPressed) && e.Team == Me)
+            {
+                var screen = new Rect2(Vector2.Zero, Ui.Size);
+                Select(W.Entities.Where(o => o.Team == Me && Same(o, e) && screen.HasPoint(View!.ScreenOf(o))).Select(o => o.Id), ev.ShiftPressed);
+                return;
+            }
+            if (ev.ShiftPressed && e.Team == Me && !Selected.Any(s => s.Team != Me)) { if (!Sel.Remove(e.Id)) Sel.Add(e.Id); }
+            else Select([e.Id]);
+            return;
+        }
+        var box = new Rect2(a, b - a).Abs();
+        var inside = W.Entities.Where(e => e.Team == Me && box.HasPoint(View!.ScreenOf(e))).ToList();
+        // Prefer fighters, then workers, then buildings.
+        var pick = inside.Where(e => e.Kind is Kind.Unit or Kind.Hero).ToList();
+        if (pick.Count == 0) pick = [.. inside.Where(e => e.Kind == Kind.Worker)];
+        if (pick.Count == 0) pick = inside;
+        if (pick.Count > 0 || !ev.ShiftPressed) Select(pick.Select(e => e.Id), ev.ShiftPressed);
+    }
+
+    static bool Same(Entity a, Entity b) => a.Kind == b.Kind && (a.Design?.Id ?? 0) == (b.Design?.Id ?? 0) && (a.Kind != Kind.Factory || a.Tier == b.Tier);
+
+    void Order(CommandType t, NVec at, bool queue)
+    {
+        var mine = Selected.Where(e => e.Team == Me).ToList();
+        if (mine.Count == 0) return;
+        if (mine.All(e => e.IsBuilding)) { Send(new() { Type = CommandType.Rally, Units = [.. Sel], X = at.X, Y = at.Y }); Ping(at, Pal.LGreen); return; }
+        Send(new() { Type = t, Units = [.. Sel], X = at.X, Y = at.Y, Queue = queue });
+        Ping(at, t == CommandType.Move ? Pal.LGreen : Pal.LRed);
+        Sfx.Play("order");
+    }
+
+    void SmartOrder(Vector2 screen, NVec ground, bool queue)
+    {
+        var e = Pick(screen);
+        int[] ids = [.. Sel];
+        var mine = Selected.Where(s => s.Team == Me).ToList();
+        if (mine.Count == 0) return;
+        bool workers = mine.Any(s => s.Kind == Kind.Worker);
+        Command? c = e switch
+        {
+            { Targetable: true } when e.Team != Me => new() { Type = CommandType.Attack, Units = ids, Target = e.Id, Queue = queue },
+            { Kind: Kind.Resource } when workers => new() { Type = CommandType.Gather, Units = ids, Target = e.Id, Queue = queue },
+            { Kind: Kind.Chest } when !workers => new() { Type = CommandType.OpenChest, Units = ids, Target = e.Id, Queue = queue },
+            { Kind: Kind.Item } when !workers => new() { Type = CommandType.Pickup, Units = ids, Target = e.Id, Queue = queue },
+            { Done: false } when e.Team == Me && workers => new() { Type = CommandType.Build, Units = ids, Text = "depot", Target = e.Id, Queue = queue },
+            _ => null,
+        };
+        if (c == null) { Order(CommandType.Move, ground, queue); return; }
+        Send(c); Ping(e!.Pos, c.Type == CommandType.Attack ? Pal.LRed : Pal.LGreen); Sfx.Play("order");
+    }
+
+    void OnKey(InputEventKey k)
+    {
+        var key = k.PhysicalKeycode == Key.None ? k.Keycode : k.PhysicalKeycode;
+        if (Designer.IsOpen && Designer.OnKey(key)) return;
+        if (key is >= Key.Key0 and <= Key.Key9)
+        {
+            int n = key == Key.Key0 ? 10 : (int)(key - Key.Key0);
+            if (k.CtrlPressed) { Groups[n] = [.. Sel]; return; }
+            if (k.ShiftPressed) { Group(n).UnionWith(Sel); return; }
+            Group(n).RemoveWhere(id => W.Find(id) == null);
+            if (Group(n).Count == 0) return;
+            bool twice = _lastGroup == n && Time.GetTicksMsec() - _lastGroupAt < 350;
+            (_lastGroup, _lastGroupAt) = (n, Time.GetTicksMsec());
+            Select(Group(n));
+            if (twice) Centre(Selected);
+            return;
+        }
+        switch (key)
+        {
+            case Key.Escape:
+                if (Cursor != Mode.None) Cursor = Mode.None;
+                else if (HelpOpen) HelpOpen = false;
+                else if (ShopOpen) ShopOpen = false;
+                else Paused = !Paused;
+                return;
+            case Key.P: Paused = !Paused; return;
+            case Key.G: Designer.Open(); return;
+            case Key.B: ShopOpen = !ShopOpen; return;
+            case Key.T: SlowMo = !SlowMo; Hud.Say(SlowMo ? "Slow-mo in designer: on" : "Slow-mo in designer: off"); return;
+            case Key.M: Sfx.Muted = !Sfx.Muted; return;
+            case Key.F1: case Key.Space: if (My.HeroId != 0) { Select([My.HeroId]); if (key == Key.Space || k.ShiftPressed) Centre(Selected); } return;
+            case Key.F2: Select(W.Entities.Where(e => e.Team == Me && e.Kind == Kind.Unit).Select(e => e.Id)); return;
+            case Key.F4: SelectIdle(); return;
+            case Key.F11: Borderless(); return;
+            case Key.F3: Select(W.Entities.Where(e => e.Team == Me && e.Kind == Kind.Factory).Select(e => e.Id)); return;
+        }
+        Hud.Hotkey(key);
+    }
+
+    static void Borderless()
+    {
+        bool full = DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Fullscreen;
+        DisplayServer.WindowSetMode(full ? DisplayServer.WindowMode.Windowed : DisplayServer.WindowMode.Fullscreen);
+    }
+
+    void Centre(IEnumerable<Entity> es)
+    {
+        var l = es.ToList();
+        if (l.Count > 0) View!.Focus = l.Aggregate(NVec.Zero, (s, e) => s + e.Pos) / l.Count;
+    }
+
+    // ---------------------------------------------------------------- screens
+
+    void Paint(Ui ui)
+    {
+        if (!Playing) { Menu(ui); return; }
+        if (_drag is { } a && a.DistanceTo(ui.Mouse) >= 5) ui.Box(new Rect2(a, ui.Mouse - a).Abs(), Pal.LGreen);
+        Hud.Draw(ui);
+        Designer.Draw(ui);
+        if (W.Winner >= 0) EndScreen(ui);
+        else if (Paused && !Designer.IsOpen) PauseScreen(ui);
+    }
+
+    static readonly string Help =
+        "GOAL  Destroy the enemy base.\n\n" +
+        "Left click / drag  select    Double or Ctrl-click  same type\n" +
+        "Right click  move, attack, gather, open, pick up, rally\n" +
+        "Shift  queue orders and buildings, or add to selection\n" +
+        "Ctrl+1-9  set group    1-9  select    twice  jump there\n" +
+        "Arrows, screen edge, middle drag  scroll    Wheel  zoom\n\n" +
+        "G  design units    B  shop    T  slow-mo in designer\n" +
+        "Space  hero   F2  army   F3  factories   F4  idle workers\n" +
+        "P  pause    F11  full screen\n\n" +
+        "1. Workers gather on their own. Build a factory (W).\n" +
+        "2. Press G and design a unit from your modules.\n" +
+        "3. Send the hero to guarded chests, then bring loot home.\n" +
+        "4. Upgrade the factory (V) for bigger grids and faster work.\n" +
+        "5. Four workers fit on a node. Build depots at new ones.";
+
+    void Menu(Ui ui)
+    {
+        float cx = ui.Size.X / 2, y = 60;
+        ui.Fill(new(0, 0, ui.Size.X, ui.Size.Y), Pal.Black);
+        ui.DrawSetTransform(new(cx - 7 * 24 / 2f, y), 0, new(4, 4)); ui.Text(0, 0, "GUNGRID", Pal.LCyan); ui.DrawSetTransform(Vector2.Zero);
+        ui.Text(cx - 28 * 3, y + 38, "Build it. Break it. Loot it.", Pal.Yellow);
+        if (HelpOpen)
+        {
+            ui.Panel(new(cx - 200, 114, 400, 190)); ui.Text(cx - 190, 120, Help, Pal.White);
+            if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) HelpOpen = false;
+            return;
+        }
+        if (ui.Button(new(cx - 80, 140, 160, 22), "SKIRMISH VS AI", colour: Pal.LCyan)) Start(false);
+        if (ui.Button(new(cx - 80, 168, 160, 22), "DESIGN ARENA", tip: "Every module unlocked. Design units and fight them right away.")) Start(true);
+        if (ui.Button(new(cx - 80, 196, 160, 22), "HOW TO PLAY")) HelpOpen = true;
+        if (ui.Button(new(cx - 80, 224, 160, 22), "QUIT")) GetTree().Quit();
+        ui.Text(cx - 80, 256, $"Seed {Seed}", Pal.Grey);
+        if (ui.Button(new(cx + 40, 252, 40, 15), "ROLL")) Seed = (ulong)GD.RandRange(1, 99999);
+        ui.Text(4, ui.Size.Y - 10, "Prototype", Pal.Dark);
+    }
+
+    void PauseScreen(Ui ui)
+    {
+        float cx = ui.Size.X / 2;
+        ui.Panel(new(cx - 200, 30, 400, 246), Pal.LCyan);
+        ui.Text(cx - 18, 36, "PAUSED", Pal.LCyan); ui.Text(cx - 190, 48, Help, Pal.White);
+        if (ui.Button(new(cx - 130, 232, 260, 15), EdgeScroll ? "SCROLL AT SCREEN EDGE: ON" : "SCROLL AT SCREEN EDGE: OFF", on: EdgeScroll, tip: "Also keeps the pointer inside the window while you play")) EdgeScroll = !EdgeScroll;
+        if (ui.Button(new(cx - 130, 252, 80, 18), "RESUME")) Paused = false;
+        if (ui.Button(new(cx - 40, 252, 80, 18), "RESTART")) Start(W.Options.Arena);
+        if (ui.Button(new(cx + 50, 252, 80, 18), "MENU")) Leave();
+    }
+
+    void EndScreen(Ui ui)
+    {
+        float cx = ui.Size.X / 2;
+        ui.Panel(new(cx - 130, 80, 260, 146), W.Winner == Me ? Pal.LGreen : Pal.LRed);
+        string s = W.Winner == Me ? "VICTORY" : W.Winner == World.Neutral ? "DRAW" : "DEFEAT";
+        ui.DrawSetTransform(new(cx - s.Length * 9, 90), 0, new(3, 3)); ui.Text(0, 0, s, W.Winner == Me ? Pal.LGreen : Pal.LRed); ui.DrawSetTransform(Vector2.Zero);
+        ui.Text(cx - 118, 122, $"{"",-16}{"YOU",7}{"ENEMY",9}", Pal.Grey);
+        var (a, b) = (My, W.Teams[1 - Me]);
+        int row = 0;
+        void Row(string n, int x, int y) => ui.Text(cx - 118, 134 + row++ * 10, $"{n,-16}{x,7}{y,9}", Pal.White);
+        Row("Units built", a.UnitsBuilt, b.UnitsBuilt); Row("Units lost", a.UnitsLost, b.UnitsLost); Row("Modules looted", a.ModulesFound, b.ModulesFound); Row("Damage", (int)a.DamageDealt, (int)b.DamageDealt);
+        ui.Text(cx - 118, 178, $"Time {(int)W.Seconds / 60}:{(int)W.Seconds % 60:00}   Seed {W.Options.Seed}", Pal.Grey);
+        if (_log is { Failure: null, SummaryPath: { } saved }) ui.Text(cx - 118, 214, "Log: playtests/" + Path.GetFileName(saved), Pal.Dark);
+        if (ui.Button(new(cx - 90, 194, 80, 18), "AGAIN")) { Seed++; Start(false); }
+        else if (ui.Button(new(cx + 10, 194, 80, 18), "MENU")) Leave();
+    }
+
+    public void Leave() { _log?.Close(); _log = null; Playing = false; Designer.Close(); View?.QueueFree(); View = null; }
+
+    // ---------------------------------------------------------------- automated checks
+
+    double _lastAdvance, _testClock; int _frames; double _worst; bool _shot;
+    readonly List<double> _times = [];
+
+    /// <summary>--scene=game|arena|stress|menu [--seconds=N] [--open=designer|shop|hero] [--shot=file.png] [--seed=N] [--size=WxH] [--autoplay]</summary>
+    void TestSetup()
+    {
+        Sfx.Muted = true;
+        if (_args.TryGetValue("seed", out var s)) Seed = ulong.Parse(s); else Seed = 1;
+        if (_args.TryGetValue("size", out var z)) { var p = z.Split('x'); GetWindow().Size = new(int.Parse(p[0]), int.Parse(p[1])); }
+        string scene = _args["scene"];
+        if (scene == "ui") { Start(true); _script = UiTest(); return; }
+        if (scene == "menu") { GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        Start(scene is "arena" or "stress");
+        if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
+        if (scene == "stress")
+        {
+            Designer.Close();
+            DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
+            for (int i = 0; i < 200; i++)
+            {
+                int team = i % 2;
+                var u = W.SpawnUnit(team, StressDesign(i), new NVec(6 + i / 2 % 10 * 1.1f + team * 14, 8 + i / 20 * 2f), 0);
+                u.MaxHp = u.Hp = 1e7f;
+                foreach (var mount in u.Mounts) mount.Shots = 9; // enough for 2,000 projectiles in the air
+            }
+            View!.ViewHeight = 22;
+        }
+        int ticks = (int)(float.Parse(_args.GetValueOrDefault("seconds", "0")) * World.TicksPerSecond);
+        for (int i = 0; i < ticks; i++) Advance();
+        switch (_args.GetValueOrDefault("open")) { case "designer": Designer.Open(); break; case "shop": ShopOpen = true; break; case "hero": Designer.Open(-1); break; }
+        if (_args.ContainsKey("auto")) Designer.Auto();
+        if (_args.TryGetValue("hold", out var part)) { Designer.Hold(part); Ui.Feed(new InputEventMouseMotion { Position = new(24 + 48 * 3 + 20, 49 + 48 * 1 + 20) }); }
+        if (_args.ContainsKey("paused")) Paused = true;
+        if (_args.TryGetValue("battle", out var n)) TestBattle(int.Parse(n));
+        if (_args.ContainsKey("stage")) Stage();
+        if (_args.TryGetValue("select", out var what))
+            Select(W.Entities.Where(e => e.Team == Me && e.Kind.ToString().Equals(what, StringComparison.OrdinalIgnoreCase)).Select(e => e.Id));
+        if (_args.TryGetValue("look", out var look))
+        {
+            if (look == "fight") { var hot = W.Entities.Where(e => e.Kind == Kind.Unit && W.Tick - e.LastHitTick < 90 && !e.Pos.Equals(e.Home)).ToList(); if (hot.Count > 0) View!.Focus = hot[hot.Count / 2].Pos; }
+            else if (look.Contains(',')) { var c = look.Split(','); View!.Focus = new(float.Parse(c[0]), float.Parse(c[1])); }
+            else Centre(Selected);
+        }
+        if (_args.TryGetValue("zoom", out var zoom)) View!.ViewHeight = float.Parse(zoom);
+    }
+
+    /// <summary>Puts building sites, an upgrade, mined-out nodes and units on a ramp next to the base, for pictures.</summary>
+    void Stage()
+    {
+        My.Carbon = My.Silicon = 9000;
+        int[] crew = [.. W.Entities.Where(e => e.Kind == Kind.Worker && e.Team == Me).Select(e => e.Id)];
+        void Build(string what, float x, float y) => Send(new() { Type = CommandType.Build, Units = crew, Text = what, X = x, Y = y, Queue = true });
+        Build("factory1", 15.5f, 55.5f); for (int i = 0; i < 900; i++) Advance();
+        foreach (var f in W.Entities.Where(e => e.Kind == Kind.Factory).ToList()) Send(new() { Type = CommandType.Upgrade, Units = [f.Id] });
+        foreach (var n in W.Entities.Where(e => e.Kind == Kind.Resource && NVec.Distance(e.Pos, new(10, 60)) < 9).Skip(1)) n.Amount = 0;
+        for (int i = 0; i < 300; i++) Advance();
+        foreach (var (x, y) in new[] { (15, 60), (15, 63), (12, 54), (18, 63), (9, 54), (6, 54) }) Build("depot", x, y);
+        int before = W.Entities.Count(e => e.Kind == Kind.Depot);
+        for (int i = 0; i < 300 && W.Entities.Count(e => e.Kind == Kind.Depot) == before; i++) Advance(); // stop on the first frame of building
+        for (int i = 0; i < 5; i++) W.SpawnUnit(Me, StressDesign(i), new NVec(20.5f + i * 1.3f, 59.5f), 0);
+        Advance();
+    }
+
+    /// <summary>Fights generated designs in the arena.</summary>
+    void TestBattle(int n)
+    {
+        Designer.Close();
+        var rng = new Rng(Seed);
+        var mods = My.Modules.Values.Select(o => o.Module).ToList();
+        for (int i = 0; i < n * 2; i++)
+        {
+            var body = mods.Where(b => b.Def.Kind == ModuleKind.Body && b.Def.Body != BodyType.Structure).ElementAt(rng.Next(6));
+            int grid = 4 + rng.Next(3) * 2;
+            if (DesignSearch.Best(mods, body, grid, 200, 14, rng, DesignSearch.Score) is { } p) W.SpawnUnit(i % 2, new Design(grid, p, "Test"), new NVec(12 + i % 2 * 10, 18 - n * 0.7f + i / 2 * 1.4f), i % 2 * MathF.PI);
+        }
+        for (int i = 0; i < int.Parse(_args.GetValueOrDefault("run", "60")); i++) Advance();
+        View!.Focus = new(18, 18);
+    }
+
+    // ---- scripted interface test: real input events, checked against the simulation
+
+    IEnumerator<int>? _script; int _scriptWait;
+
+    void Mouse(Vector2 p, MouseButton b = MouseButton.None, bool down = true, bool shift = false)
+    {
+        var at = p * (GetWindow().Size.Y / Ui.Size.Y);
+        if (b == MouseButton.None) Input.ParseInputEvent(new InputEventMouseMotion { Position = at, GlobalPosition = at });
+        else Input.ParseInputEvent(new InputEventMouseButton { Position = at, GlobalPosition = at, ButtonIndex = b, Pressed = down, ShiftPressed = shift });
+    }
+
+    void Press(Key k, bool ctrl = false) { Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = true, CtrlPressed = ctrl }); Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = false }); }
+
+    IEnumerator<int> UiTest()
+    {
+        int bad = 0;
+        void Check(string what, bool ok) { GD.Print($"{(ok ? "ok  " : "FAIL")} {what}"); if (!ok) bad++; }
+        IEnumerable<int> Click(Vector2 p, MouseButton b = MouseButton.Left, bool shift = false) { Mouse(p); yield return 0; Mouse(p, b, true, shift); yield return 0; Mouse(p, b, false, shift); yield return 0; }
+        Vector2 At(float x, float y) => View!.Camera.UnprojectPosition(new(x, View.Ground.HeightAt(new(x, y)), y));
+        Vector2 Card(int i) => new(Ui.Size.X - 146 + i % 4 * 36 + 17, Ui.Size.Y - 72 + i / 4 * 23 + 11);
+        void Skip(float seconds) { for (int i = 0; i < seconds * World.TicksPerSecond; i++) Advance(); }
+        IEnumerable<int> Drag(Vector2 a, Vector2 b) { Mouse(a); yield return 0; Mouse(a, MouseButton.Left); yield return 0; Mouse(b); yield return 0; Mouse(b, MouseButton.Left, false); yield return 0; }
+
+        Check("designer opens in the arena", Designer.IsOpen);
+        // 4x4 grid; cells are 48 px from (24, 49). Slots start at (378, 53) and are 38 px apart.
+        Vector2 Cell(int x, int y) => new(24 + 48 * x + 24, 49 + 48 * y + 24);
+        Vector2 Slot(int i) => new(378 + 18 + i * 38, 53 + 18);
+        Vector2 Filter(int i) => new(378 + 16 + i * 34, 43);
+        foreach (var _ in Click(new(285, 43))) yield return 0;
+        Check("4x4 grid", Designer.Grid == 4);
+        foreach (var _ in Click(Slot(0))) yield return 0;
+        foreach (var _ in Click(Cell(1, 2))) yield return 0;
+        Check("body placed", Designer.Parts == 1);
+        foreach (var _ in Click(Filter(3))) yield return 0;
+        foreach (var _ in Click(Slot(0))) yield return 0;
+        foreach (var _ in Click(Cell(1, 1))) yield return 0;
+        Check("weapon placed", Designer.Parts == 2);
+        foreach (var _ in Click(Slot(0))) yield return 0;
+        Press(Key.R); yield return 0;
+        foreach (var _ in Click(Cell(2, 2))) yield return 0;
+        Check("rotated weapon placed", Designer.Parts == 3 && Designer.LastFacing == 1);
+        foreach (var _ in Click(Slot(0))) yield return 0;
+        foreach (var _ in Click(Cell(1, 1))) yield return 0;
+        Check("overlap refused", Designer.Parts == 3);
+        foreach (var _ in Click(Cell(0, 0), MouseButton.Right)) yield return 0;
+        Press(Key.Enter); yield return 0; yield return 0;
+        Check("design saved", My.Designs.Count == 1 && !Designer.IsOpen);
+        foreach (var _ in Click(new(Ui.Size.X - 90, 38))) yield return 0;
+        Check("spawn chosen", Cursor == Mode.Spawn);
+        foreach (var _ in Click(new(250, 160))) yield return 0;
+        Check("unit spawned", W.Entities.Count(e => e.Kind == Kind.Unit && e.Team == 0) == 1);
+        foreach (var _ in Click(new(Ui.Size.X - 30, 38))) yield return 0;
+        foreach (var _ in Click(new(560, 250))) yield return 0;
+        Check("enemy spawned", W.Entities.Count(e => e.Kind == Kind.Unit && e.Team == 1) == 1);
+        foreach (var _ in Drag(new(150, 80), new(350, 240))) yield return 0;
+        Check("box select", Sel.Count == 1 && W.Find(Sel.First())!.Team == 0);
+        Press(Key.Key3, ctrl: true); yield return 0;
+        foreach (var _ in Click(new(60, 220))) yield return 0;
+        Check("click on ground deselects", Sel.Count == 0);
+        Press(Key.Key3); yield return 0;
+        Check("control group recalled", Sel.Count == 1);
+        foreach (var _ in Click(new(200, 200), MouseButton.Right)) yield return 0;
+        Check("right-click moves", Selected.First().Order.Type == OrderType.Move);
+        Press(Key.A); yield return 0;
+        Check("attack cursor", Cursor == Mode.AttackMove);
+        foreach (var _ in Click(new(400, 230))) yield return 0;
+        Check("attack-move given", Selected.First().Order.Type == OrderType.AttackMove && Cursor == Mode.None);
+
+        Start(false); yield return 0;
+        var worker = W.Entities.First(e => e.Kind == Kind.Worker && e.Team == 0);
+        Select([worker.Id]); yield return 0;
+        Press(Key.Q); yield return 0;
+        Check("depot placement", Cursor == Mode.Place && PlaceWhat == "depot");
+        foreach (var _ in Click(new(420, 170))) yield return 0;
+        Check("worker sent to build", worker.Order.Type == OrderType.Build);
+        Press(Key.B); yield return 0; Check("shop opens", ShopOpen); Press(Key.Escape); yield return 0;
+        Check("escape closes shop only", !ShopOpen && !Paused);
+        Press(Key.G); yield return 0; Check("designer opens", Designer.IsOpen);
+        int tick = W.Tick; for (int i = 0; i < 12; i++) yield return 0;
+        Check("time still runs in the designer", W.Tick > tick);
+        Press(Key.G); yield return 0;
+        Press(Key.Escape); yield return 0; Check("pause", Paused); tick = W.Tick; yield return 0; yield return 0; Check("paused time stands still", W.Tick == tick);
+        Press(Key.Escape); yield return 0;
+
+        // Second pass: queued building, upgrades, idle workers, loot return, anchor, copies, hero queue
+        Start(false); My.Carbon = My.Silicon = 9000; View!.Focus = new(15, 56); View.ViewHeight = 16; yield return 0;
+        var crew = W.Entities.Where(e => e.Kind == Kind.Worker && e.Team == 0).Take(2).ToList();
+        Select(crew.Select(e => e.Id)); yield return 0;
+        Press(Key.Q); yield return 0;
+        foreach (var x in new[] { 14f, 17f, 20f }) foreach (var _ in Click(At(x, 54), shift: true)) yield return 0;
+        yield return 0;
+        Check("shift-click queues three depots over two workers", crew.All(e => e.Order.Type == OrderType.Build) && crew.Sum(e => e.Queue.Count) == 1 && Cursor == Mode.Place);
+        foreach (var _ in Click(At(17, 54), shift: true)) yield return 0;
+        yield return 0;
+        Check("a planned site cannot be used twice", crew.Sum(e => e.Queue.Count) == 1 && PlaceWhy != null);
+        foreach (var _ in Click(At(17, 54), MouseButton.Right)) yield return 0;
+        Check("right-click ends placement", Cursor == Mode.None);
+        Skip(45); yield return 0;
+        Check("three depots stand", W.Entities.Count(e => e.Kind == Kind.Depot && e.Done && e.Team == 0) == 3);
+
+        Select([crew[0].Id]); yield return 0;
+        foreach (var _ in Click(Card(1))) yield return 0;
+        Check("factory button", Cursor == Mode.Place && PlaceWhat == "factory1");
+        foreach (var _ in Click(At(16.5f, 60.5f))) yield return 0;
+        Skip(28); yield return 0;
+        var fac = W.Entities.FirstOrDefault(e => e.Kind == Kind.Factory && e.Team == 0);
+        Check("factory stands", fac?.Done == true);
+        Select([fac!.Id]); yield return 0;
+        foreach (var _ in Click(Card(11))) yield return 0;
+        yield return 0; yield return 0;
+        Check("upgrade starts", fac.UpgradeLeft > 0);
+        Press(Key.V); yield return 0; yield return 0;
+        Check("upgrade stops", fac.UpgradeLeft == 0);
+        Press(Key.V); yield return 0; yield return 0; Skip(41);
+        Check("factory is tier 2", fac.Tier == 2);
+
+        Select([crew[1].Id]); Press(Key.S); yield return 0; yield return 0; Skip(2); yield return 0;
+        Sel.Clear(); Press(Key.F4); yield return 0;
+        Check("F4 selects idle workers", Sel.Contains(crew[1].Id));
+        Sel.Clear(); yield return 0; foreach (var _ in Click(new(390, 6))) yield return 0;
+        Check("idle button selects them too", Sel.Contains(crew[1].Id));
+
+        var hero = W.Find(My.HeroId)!; hero.Pos = new(22, 58); hero.Carried.Add(W.Give(My, "pas_rate", 5)); My.Modules.Remove(hero.Carried[0].Uid);
+        Select([hero.Id]); yield return 0;
+        foreach (var _ in Click(Card(3))) yield return 0;
+        yield return 0; Skip(6);
+        Check("return button banks the loot", hero.Carried.Count == 0);
+        hero.Hp = 0; Advance(); Select([My.BaseId]); yield return 0;
+        Press(Key.Q); Press(Key.E); yield return 0; yield return 0; yield return 0;
+        Check("hero waits behind the worker", W.Find(My.BaseId)!.Production.SequenceEqual([0, World.HeroJob]));
+
+        Module Part(string id) => W.Give(My, id, 5);
+        Placement Put(string id, int x, int y) => new(Part(id), x, y, 0);
+        var siege = W.SpawnUnit(0, new Design(4, [Put("body_walk", 1, 1), Put("wpn_cannon", 1, 0), Put("pas_anchor", 0, 1), Put("pas_replicate", 1, 2)], "Siege"), new NVec(20, 58));
+        Select([siege.Id]); Press(Key.Key5, ctrl: true); yield return 0;
+        Press(Key.F); yield return 0; yield return 0; Skip(2);
+        Check("F locks the anchor", siege.Locked);
+        Press(Key.F); yield return 0; yield return 0; Skip(2);
+        Check("F frees it", siege.LockProgress == 0);
+        Skip(42);
+        Check("copies join the control group", Group(5).Count == 2);
+        yield return 0;
+
+        _edgeTest = true; View.Focus = new(30, 40); Select([]); Mouse(new(320, 150)); yield return 0;
+        var stay = View.Focus; yield return 0;
+        Check("camera rests with the pointer in the middle", View.Focus == stay);
+        Mouse(new(4, 150)); yield return 0; yield return 0;
+        Check("camera moves with the pointer near the edge", View.Focus != stay);
+        EdgeScroll = false; yield return 0; stay = View.Focus; yield return 0; yield return 0;
+        Check("edge scrolling can be turned off", View.Focus == stay);
+        EdgeScroll = true; _edgeTest = false;
+        GD.Print(bad == 0 ? "UI TEST PASSED" : $"UI TEST FAILED: {bad}");
+        _args["shot"] = ProjectSettings.GlobalizePath("res://../build/shots/ui.png");
+        Shoot();
+    }
+
+    static Design StressDesign(int i)
+    {
+        Placement P(string id, int x, int y, int rot = 0) { var d = ModuleDb.Get(id); return new(new Module(0, d, d.Kind == ModuleKind.Weapon ? [.. d.Edges.Where(e => e.Dir != 0)] : d.Edges), x, y, rot); }
+        string gun = new[] { "wpn_cannon", "wpn_flak", "wpn_ice", "wpn_acid" }[i / 2 % 4];
+        return new(6, [P(i % 3 == 0 ? "body_walk" : "body_drive", 2, 3), P("con_i4", 1, 2), P(gun, 1, 1), P(gun, 2, 1), P("wpn_cannon", 3, 1), P(gun, 4, 1), P("pas_multi", 1, 3), P("pas_multi", 4, 3), P("pas_multi", 0, 2), P("pas_multi", 5, 2), P("pas_rate", 3, 3)]);
+    }
+
+    void TestTick(double delta)
+    {
+        if (!_args.TryGetValue("scene", out var scene)) return;
+        _testClock += delta; _frames++;
+        if (scene == "ui") return;
+        if (scene == "stress")
+        {
+            if (_testClock < 2) return;
+            if (delta > 0.0167) GD.Print($"  slow frame at {_testClock:0.00}s: {delta * 1000:0.0} ms, GCs {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, last tick {_lastAdvance:0.0} ms");
+            _times.Add(delta * 1000); _worst = Math.Max(_worst, W.Projectiles.Count);
+            if (_testClock < 12) return;
+            _times.Sort();
+            GD.Print($"stress: {W.Entities.Count} units, up to {_worst} projectiles, frame ms avg {_times.Average():0.00} p99 {_times[(int)(_times.Count * .99)]:0.00} max {_times[^1]:0.00}, frames over 16.7 ms: {_times.Count(t => t > 16.7)} of {_times.Count}");
+            Shoot();
+        }
+        else if (_testClock > float.Parse(_args.GetValueOrDefault("wait", "0.6"))) Shoot();
+    }
+
+    void Shoot()
+    {
+        if (_shot) return;
+        _shot = true;
+        if (_args.TryGetValue("shot", out var path)) GD.Print($"shot {path}: {GetViewport().GetTexture().GetImage().SavePng(path)} {GetViewport().GetVisibleRect().Size}");
+        GetTree().Quit();
+    }
+}

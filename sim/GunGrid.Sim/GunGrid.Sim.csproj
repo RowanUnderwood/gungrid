@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="../../data/modules.json" LogicalName="modules.json" />
+  </ItemGroup>
+
+  <!-- Fingerprint of the rules, so a replay can tell whether it runs on the same ones. -->
+  <Target Name="StampRules" BeforeTargets="GetAssemblyAttributes;CoreGenerateAssemblyInfo">
+    <ItemGroup><RuleFile Include="*.cs;../../data/modules.json" /></ItemGroup>
+    <GetFileHash Files="@(RuleFile)"><Output TaskParameter="Items" ItemName="RuleHash" /></GetFileHash>
+    <Hash ItemsToHash="@(RuleHash->'%(FileHash)')"><Output TaskParameter="HashResult" PropertyName="RulesHash" /></Hash>
+    <ItemGroup><AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute"><_Parameter1>Rules</_Parameter1><_Parameter2>$(RulesHash)</_Parameter2></AssemblyAttribute></ItemGroup>
+  </Target>
+
+</Project>

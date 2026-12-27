@@ -1,0 +1,320 @@
+using Godot;
+using GunGrid.Sim;
+
+namespace GunGrid.Game;
+
+/// <summary>The factory grid: pick modules from the pool, rotate and place them, and see what they do.</summary>
+public sealed class DesignerPanel(Main m)
+{
+    public bool IsOpen { get; private set; }
+    public int Grid => _grid;
+    public int Parts => _draft.Count;
+    public int LastFacing => _draft[^1].Facing;
+    int _editing;          // design id; 0 is new, -1 the hero
+    int _grid = 4, _rot, _scroll, _filter = -1;
+    string _name = "";
+    readonly List<Placement> _draft = [];
+    Module? _held;
+    readonly Rng _rng = new(99);
+
+    int MaxGrid => m.W.Options.Arena ? 8 : Math.Max(4, m.W.Entities.Where(e => e.Team == m.Me && e.Kind == Kind.Factory && e.Done).Select(e => World.GridForTier(e.Tier)).DefaultIfEmpty(4).Max());
+
+    public void Open(int? edit = null)
+    {
+        IsOpen = true; m.ShopOpen = false; m.Cursor = Main.Mode.None;
+        if (edit != null || _editing > 0 && !m.My.Designs.ContainsKey(_editing) || _draft.Count == 0) Load(edit ?? (m.My.Designs.Count > 0 ? m.My.Designs.Keys.Last() : 0));
+    }
+
+    public void Close() { IsOpen = false; _held = null; }
+
+    void Load(int id)
+    {
+        _editing = id; _held = null; _draft.Clear();
+        var d = id == -1 ? m.My.HeroDesign : m.My.Designs.GetValueOrDefault(id);
+        if (d == null) { _editing = 0; _grid = MaxGrid; _name = ""; return; }
+        _grid = d.GridSize; _name = d.Name; _draft.AddRange(d.Placements);
+    }
+
+    List<Module> Available()
+    {
+        var used = _draft.Select(p => p.Module.Uid).ToHashSet();
+        if (_held != null) used.Add(_held.Uid);
+        return [.. m.My.Modules.Values.Where(o => !used.Contains(o.Module.Uid) && (o.State == ModuleState.Pool || (o.State == ModuleState.Used && o.DesignId == _editing && _editing != 0)))
+            .Select(o => o.Module).Where(x => !(_editing == -1 && x.Def.Kind == ModuleKind.Body)).OrderBy(x => x.Def.Kind).ThenBy(x => x.Def.Id, StringComparer.Ordinal).ThenBy(x => x.Uid)];
+    }
+
+    public bool OnKey(Key k)
+    {
+        switch (k)
+        {
+            case Key.R: _rot = (_rot + 1) % 4; return true;
+            case Key.Escape: if (_held != null) _held = null; else Close(); return true;
+            case Key.G: Close(); return true;
+            case Key.Enter: Save(); return true;
+            case Key.Delete or Key.Backspace: _held = null; return true;
+            case Key.T or Key.P or Key.Space: return false;
+        }
+        return true;
+    }
+
+    void Save(bool asNew = false)
+    {
+        var d = new Design(_grid, _draft, _name);
+        if (!d.Valid) { m.Hud.Say(d.Error!); m.Sfx.Play("error"); return; }
+        var layout = _draft.Where(p => p.Def.Id != "body_hero").Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot)).ToArray();
+        if (_editing == -1) m.Send(new() { Type = CommandType.EquipHero, Layout = layout });
+        else m.Send(new() { Type = CommandType.SaveDesign, Arg = asNew ? 0 : _editing, Grid = _grid, Text = _name.Length > 0 ? _name : AutoName(d), Layout = layout });
+        m.Sfx.Play("built");
+        m.Hud.Say(_editing == -1 ? "Hero equipped" : "Design saved. Build it from a factory.");
+        if (d.Body == BodyType.Structure) m.Hud.Say("Turret saved. A worker can build it.");
+        _draft.Clear();
+        Close();
+    }
+
+    static string AutoName(Design d)
+    {
+        string gun = d.Placements.Where(p => p.Def.Kind == ModuleKind.Weapon).GroupBy(p => p.Def.DamageType).OrderByDescending(g => g.Count()).Select(g => g.Key switch
+        { DamageType.Flame => "Pyro", DamageType.Acid => "Acid", DamageType.Ice => "Frost", DamageType.Artillery => "Siege", DamageType.Piercing => "Lance", DamageType.Flak => "Flak", _ => "Gun" }).FirstOrDefault() ?? "Scout";
+        return gun + d.Body switch { BodyType.Walking => "Strider", BodyType.Driving => "Rover", BodyType.Flying => "Wing", _ => "Bunker" };
+    }
+
+    // ---------------------------------------------------------------- drawing
+
+    public void Draw(Ui ui)
+    {
+        if (!IsOpen) return;
+        var team = m.My;
+        var panel = new Rect2(4, 15, ui.Size.X - 8, ui.Size.Y - 15 - 79);
+        ui.Panel(panel, Pal.LCyan);
+        float x = panel.Position.X + 6, y = panel.Position.Y + 4;
+
+        // Tabs
+        float tx = x;
+        bool Tab(string s, bool on, string tip, Color c) { float w = s.Length * 6 + 8; var hit = ui.Button(new(tx, y, w, 13), s, on: on, tip: tip, colour: c); tx += w + 2; return hit; }
+        if (!m.W.Options.Arena && Tab("HERO", _editing == -1, "Hero equipment", Pal.Yellow)) Load(-1);
+        foreach (var t in team.Designs.Values.ToList()) if (Tab(t.Name[..Math.Min(8, t.Name.Length)], _editing == t.Id, $"{t.Name} ({t.GridSize}x{t.GridSize})", t.Body == BodyType.Structure ? Pal.LGreen : Pal.White)) Load(t.Id);
+        if (Tab("+ NEW", _editing == 0, "Start a new design", Pal.LCyan)) Load(0);
+        if (ui.Button(new(panel.End.X - 16, y, 13, 13), "X", tip: "Close (G or Esc)")) { Close(); return; }
+
+        // Grid
+        const float area = 192;
+        float cs = area / _grid, gx = x + 14, gy = y + 30;
+        var d = new Design(_grid, _draft);
+        var over = new Cell((int)MathF.Floor((ui.Mouse.X - gx) / cs), (int)MathF.Floor((ui.Mouse.Y - gy) / cs));
+        bool inGrid = over.X >= 0 && over.Y >= 0 && over.X < _grid && over.Y < _grid;
+        for (int j = 0; j < _grid; j++) for (int i = 0; i < _grid; i++) ui.Box(new(gx + i * cs, gy + j * cs, cs, cs), new Color(0.2f, 0.2f, 0.2f));
+        ui.Text(gx + area / 2 - 15, gy - 11, "FRONT", Pal.Grey);
+
+        int hover = inGrid ? _draft.FindIndex(p => p.Cells().Contains(over)) : -1;
+        // Everything sharing a connector group with the hovered part is outlined: that is what passives reach.
+        var linked = new HashSet<int>();
+        if (hover >= 0 && d.Stats.Groups.Length == _draft.Count)
+            for (int i = 0; i < _draft.Count; i++) if (d.Stats.Groups[i].Intersect(d.Stats.Groups[hover]).Any()) linked.Add(i);
+        var joined = Design.Joins(_draft).Select(j => j.port).ToHashSet();
+        for (int i = 0; i < _draft.Count; i++) DrawPlaced(ui, _draft[i], gx, gy, cs, linked.Contains(i) && _held == null, joined: joined);
+        for (int i = 0; i < 4 && d.Stats.Mounts.Length > 0; i++)
+        {
+            float v = d.Stats.DisplayDps(i);
+            if (v <= 0) continue;
+            string s = $"{v:0}";
+            var at = i switch { 0 => new Vector2(gx + area - 24, gy - 11), 1 => new(gx + area + 3, gy + area / 2 - 4), 2 => new(gx + area / 2 - 9, gy + area + 3), _ => new Vector2(gx - 1 - s.Length * 6, gy + area / 2 - 4) };
+            ui.Text(at.X, at.Y, s, Pal.LRed);
+        }
+
+        if (_held != null)
+        {
+            if (ui.Wheel != 0) _rot = (_rot + (ui.Wheel > 0 ? 1 : 3)) % 4;
+            if (ui.RightPressed) { _held = null; ui.Consume(); }
+            else
+            {
+                var ghost = new Placement(_held, 0, 0, _rot);
+                var cells = ghost.Cells().ToList();
+                // Hold the piece by the middle of its shape.
+                var grab = new Cell((cells.Max(c => c.X)) / 2, (cells.Max(c => c.Y)) / 2);
+                ghost = ghost with { X = over.X - grab.X, Y = over.Y - grab.Y };
+                bool ok = inGrid && ghost.Cells().All(c => c.X >= 0 && c.Y >= 0 && c.X < _grid && c.Y < _grid && !_draft.Any(p => p.Cells().Contains(c)));
+                // Points on the grid that the held piece could join.
+                bool blink = Time.GetTicksMsec() / 250 % 2 == 0;
+                foreach (var p in _draft)
+                    if (Design.Carries(_held.Def) || Design.Carries(p.Def))
+                        foreach (var q in p.Ports())
+                        {
+                            var o = q.Cell.Step(q.Dir);
+                            if (o.X >= 0 && o.Y >= 0 && o.X < _grid && o.Y < _grid && !_draft.Any(k => k.Cells().Contains(o))) DrawPort(ui, q, gx, gy, cs, blink ? Pal.White : Pal.LGreen);
+                        }
+                if (inGrid) DrawPlaced(ui, ghost, gx, gy, cs, false, ok ? Pal.LGreen : Pal.LRed, ok ? Design.Joins([.. _draft, ghost]).Select(j => j.port).ToHashSet() : null);
+                else DrawPlaced(ui, new Placement(_held, 0, 0, _rot), ui.Mouse.X - cs / 2, ui.Mouse.Y - cs / 2, cs, false, Pal.White);
+                if (ui.Pressed && inGrid)
+                {
+                    ui.Consume();
+                    if (ok) { _draft.Add(ghost); _held = null; m.Sfx.Play("place"); } else m.Sfx.Play("error");
+                }
+            }
+        }
+        else if (hover >= 0)
+        {
+            var p = _draft[hover];
+            var gun = d.Stats.Mounts.FirstOrDefault(g => g.Placement == hover);
+            ui.Tip($"{p.Def.Name}\n{Describe(p.Module)}" + (gun != null ? $"\nHere, with its passives: DPS {gun.Dps:0}, range {gun.Range:0.#}" : ""));
+            bool frame = p.Def.Id == "body_hero";
+            if (ui.Pressed && !frame) { ui.Consume(); _held = p.Module; _rot = p.Rot; _draft.RemoveAt(hover); m.Sfx.Play("click"); }
+            else if (ui.RightPressed && !frame) { ui.Consume(); _draft.RemoveAt(hover); m.Sfx.Play("click"); }
+        }
+
+        Stats(ui, d, gx + area + 24, y + 19);
+        Pool(ui, gx + area + 162, y + 19, panel.End.X - 6, panel.End.Y - 4);
+    }
+
+    void Stats(Ui ui, Design d, float x, float y)
+    {
+        var s = d.Stats; bool any = _draft.Any(p => p.Def.Kind == ModuleKind.Body);
+        int row = 0;
+        void Line(string a, string b, Color? c = null) { ui.Text(x, y + row * 10, a, Pal.Grey); ui.Text(x + 54, y + row++ * 10, b, c ?? Pal.White); }
+        if (_editing != -1)
+        {
+            ui.Text(x, y + 2, "GRID", Pal.Grey);
+            for (int i = 0; i < 3; i++)
+            {
+                int g = 4 + i * 2;
+                if (ui.Button(new(x + 30 + i * 32, y - 1, 30, 13), $"{g}x{g}", g <= MaxGrid, _grid == g, g <= MaxGrid ? null : $"Needs a tier {i + 1} factory")) { _grid = g; _draft.RemoveAll(p => p.Cells().Any(c => c.X >= g || c.Y >= g)); }
+            }
+            y += 18;
+        }
+        Line("Body", any ? s.Body.ToString() : "none", any ? Pal.LCyan : Pal.LRed);
+        Line("Health", $"{s.MaxHp:0}" + (s.MaxShield > 0 ? $" +{s.MaxShield:0}" : ""));
+        Line("Speed", $"{s.Speed:0.0} turn {s.TurnRate:0.0}");
+        Line("Weight", s.WeightLimit > 0 ? $"{s.Weight:0.#}/{s.WeightLimit:0}" : $"{s.Weight:0.#}", s.WeightLimit > 0 && s.Weight > s.WeightLimit ? Pal.LRed : null);
+        if (_editing != -1) { Line("Cost", $"{s.Carbon}C {s.Silicon}Si", s.Carbon > m.My.Carbon || s.Silicon > m.My.Silicon ? Pal.Yellow : null); Line("Cap", $"{s.Cap} time {s.BuildSeconds:0}s"); }
+        // Guns by type and range, with passives applied.
+        var guns = s.Mounts.GroupBy(g => (g.Def.DamageType, MathF.Round(g.Range, 1))).ToList();
+        for (int i = 0; i < Math.Min(guns.Count, 3); i++)
+            ui.Text(x, y + row++ * 10, i == 2 && guns.Count > 3 ? $"and {guns.Count - 2} more kinds" : $"{guns[i].Count()}x{Code(guns[i].First().Def)} {guns[i].Sum(g => g.Dps):0}dps rng {guns[i].Key.Item2:0.#}", Pal.Shot(guns[i].Key.DamageType));
+        string extra = string.Join(" ", new[] { s.Stealth ? "Cloak" : "", s.DetectRange > 0 ? "Detector" : "", s.ReplicateSeconds > 0 ? "Copies" : "", s.Anchor ? "Anchor" : "", s.SightBonus > 0 ? $"Sight+{s.SightBonus:0}" : "" }.Where(e => e != ""));
+        if (extra != "") ui.Text(x, y + row++ * 10, extra, Pal.LGreen);
+        string? idle = d.Valid ? d.Idle().FirstOrDefault() : null;
+        ui.Text(x, y + 102, Ui.Wrap(_draft.Count == 0 ? "Pick a body to start" : d.Error ?? idle ?? "Ready", 21), !d.Valid ? Pal.LRed : idle != null ? Pal.Yellow : Pal.LGreen);
+
+        float by = y + 128;
+        if (ui.Button(new(x, by, 62, 15), "SAVE", d.Valid, tip: "Save (Enter). Changing a design needs 10 seconds before removed modules can be used again.", colour: Pal.LGreen)) { Save(); return; }
+        if (ui.Button(new(x + 64, by, 62, 15), "AUTO", tip: "Fill the grid with a good layout from the modules you have")) Auto();
+        if (ui.Button(new(x, by + 17, 62, 15), "CLEAR", _draft.Count > 0)) { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; }
+        if (_editing > 0 && ui.Button(new(x + 64, by + 17, 62, 15), "SCRAP", tip: "Dismantle this design. Its modules return after 10 seconds; units already built stay.", colour: Pal.LRed)) { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Load(0); }
+        ui.Text(x, by + 37, m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)", m.SlowMo ? Pal.LGreen : Pal.Dark);
+        ui.Text(x, by + 47, "R/wheel: rotate", Pal.Dark);
+    }
+
+    /// <summary>Picks up a module, for pictures.</summary>
+    public void Hold(string id) => _held = m.My.Modules.Values.Select(o => o.Module).FirstOrDefault(x => x.Def.Id == id) ?? m.W.Give(m.My, id, 5);
+
+    public void Auto()
+    {
+        var all = Available(); all.AddRange(_draft.Select(p => p.Module).Where(x => x.Def.Id != "body_hero"));
+        List<Placement>? best = null; float score = 0;
+        var hero = _editing == -1 ? _draft.First(p => p.Def.Id == "body_hero") : null;
+        // Keep the chosen body if there is one.
+        var chosen = hero?.Module ?? _draft.FirstOrDefault(p => p.Def.Kind == ModuleKind.Body)?.Module;
+        foreach (var body in chosen != null ? [chosen] : all.Where(x => x.Def.Kind == ModuleKind.Body && x.Def.Body != BodyType.Structure).DistinctBy(x => x.Def.Id).ToList())
+        {
+            var b = DesignSearch.Best(all, body, _grid, 500, _grid switch { 4 => 9, 6 => 15, _ => 24 }, _rng, DesignSearch.Score, hero != null ? [hero] : null);
+            if (b != null && DesignSearch.Score(new Design(_grid, b)) is var v && v > score) { score = v; best = b; }
+        }
+        if (best == null) { m.Hud.Say("Not enough modules for a design"); m.Sfx.Play("error"); return; }
+        _draft.Clear(); _draft.AddRange(best); _held = null;
+    }
+
+    void Pool(Ui ui, float x, float y, float right, float bottom)
+    {
+        string[] names = ["ALL", "BODY", "CONN", "GUN", "PASS"];
+        for (int i = 0; i < 5; i++) if (ui.Button(new(x + i * 34, y - 1, 32, 13), names[i], on: _filter == i - 1)) { _filter = i - 1; _scroll = 0; }
+        var list = Available().Where(p => _filter < 0 || (int)p.Def.Kind == _filter).ToList();
+        float s = 38; int per = Math.Max(1, (int)((right - x) / s)), rows = (int)((bottom - y - 28) / s);
+        if (_held == null && ui.Mouse.X > x) _scroll += ui.Wheel;
+        _scroll = Math.Clamp(_scroll, 0, Math.Max(0, (list.Count + per - 1) / per - rows));
+        for (int i = 0; i < rows * per; i++)
+        {
+            int k = i + _scroll * per;
+            if (k >= list.Count) break;
+            var r = new Rect2(x + i % per * s, y + 15 + i / per * s, s - 2, s - 2);
+            var mod = list[k];
+            if (ui.Button(r, "", tip: $"{mod.Def.Name}\n{Describe(mod)}")) { _held = mod; _rot = 0; }
+            Icon(ui, mod, r);
+        }
+        int cooling = m.My.Modules.Values.Count(o => o.State == ModuleState.Retooling);
+        ui.Text(x, bottom - 9, $"{list.Count} available" + (cooling > 0 ? $", {cooling} retooling" : ""), Pal.Grey);
+    }
+
+    // ---------------------------------------------------------------- module pictures
+
+    public static string Describe(Module x)
+    {
+        var d = x.Def;
+        return d.Kind switch
+        {
+            ModuleKind.Connector => $"Connector, {x.Ports.Length} connection points. Passives affect every gun on the same connectors.\nParts join where two green squares meet.",
+            ModuleKind.Weapon => $"{d.Desc}\nDPS {(d.Damage + d.Dot) / d.Cooldown:0}, range {d.Range:0.#}, weight {d.Weight:0.#}",
+            ModuleKind.Body => $"{d.Desc}\nHealth {d.Hp:0}, speed {d.Speed:0.0}",
+            _ => (d.Global ? "" : "All weapons on its connectors: ") + d.Desc,
+        };
+    }
+
+    static string Code(ModuleDef d) => d.Kind switch
+    {
+        ModuleKind.Weapon => d.DamageType switch { DamageType.Flame => "FL", DamageType.Acid => "AC", DamageType.Ice => "IC", DamageType.Artillery => "HW", DamageType.Piercing => "RG", DamageType.Flak => "FK", _ => "CN" },
+        ModuleKind.Passive => d.Effect switch
+        {
+            Effect.Multishot => "x2", Effect.Rate => "FR", Effect.Velocity => "VE", Effect.Range => "RN", Effect.Chain => "CH", Effect.Crit => "CR", Effect.Homing => "HO", Effect.Pierce => "PI",
+            Effect.Crossfire => "XF", Effect.Shield => "SH", Effect.Servo => "SV", Effect.Stealth => "CL", Effect.Detect => "DE", Effect.Sight => "SE", Effect.Anchor => "AN", _ => "RE",
+        },
+        ModuleKind.Body => d.Body switch { BodyType.Walking => d.Id == "body_hero" ? "HE" : "WA", BodyType.Driving => "RO", BodyType.Flying => "FY", _ => "BU" },
+        _ => "",
+    };
+
+    static void DrawPort(Ui ui, Port q, float gx, float gy, float cs, Color colour)
+    {
+        float n = Math.Max(3, MathF.Floor(cs / 7));
+        var c = new Vector2(gx + (q.Cell.X + 0.5f) * cs, gy + (q.Cell.Y + 0.5f) * cs);
+        var (dx, dy) = q.Dir switch { 0 => (0, -1), 1 => (1, 0), 2 => (0, 1), _ => (-1, 0) };
+        ui.Fill(new((c + new Vector2(dx, dy) * (cs / 2 - n / 2) - new Vector2(n, n) / 2).Round(), new(n, n)), colour);
+    }
+
+    /// <param name="joined">Connection points that meet another module: drawn bright. Open ones are dark green.</param>
+    static void DrawPlaced(Ui ui, Placement p, float gx, float gy, float cs, bool linked, Color? edge = null, HashSet<Port>? joined = null)
+    {
+        var colour = Pal.Module(p.Def);
+        var cells = p.Cells().ToList();
+        foreach (var c in cells)
+        {
+            var r = new Rect2(gx + c.X * cs + 1, gy + c.Y * cs + 1, cs - 2, cs - 2);
+            // Join cells of the same module.
+            if (cells.Contains(c.Step(1))) r.Size += new Vector2(2, 0);
+            if (cells.Contains(c.Step(2))) r.Size += new Vector2(0, 2);
+            ui.Fill(r, p.Def.Kind == ModuleKind.Connector ? Pal.Dark : Pal.Black);
+            var o = edge ?? (linked ? Pal.White : colour);
+            float w = linked || edge != null ? 2 : 1, x0 = gx + c.X * cs + 1, y0 = gy + c.Y * cs + 1, l = cs - 2;
+            if (!cells.Contains(c.Step(0))) ui.Fill(new(x0, y0, l, w), o);
+            if (!cells.Contains(c.Step(1))) ui.Fill(new(x0 + l - w, y0, w, l), o);
+            if (!cells.Contains(c.Step(2))) ui.Fill(new(x0, y0 + l - w, l, w), o);
+            if (!cells.Contains(c.Step(3))) ui.Fill(new(x0, y0, w, l), o);
+        }
+        var f = cells[0]; var mid = new Vector2(gx + (f.X + 0.5f) * cs, gy + (f.Y + 0.5f) * cs);
+        if (p.Def.Kind == ModuleKind.Weapon)
+        {
+            // Barrel toward the firing side.
+            float len = cs * 0.42f, th = Math.Max(2, MathF.Floor(cs / 7));
+            var (dx, dy) = p.Facing switch { 0 => (0, -1), 1 => (1, 0), 2 => (0, 1), _ => (-1, 0) };
+            var a = mid + new Vector2(dx, dy) * cs * 0.18f; var b = mid + new Vector2(dx, dy) * (cs * 0.18f + len);
+            ui.Fill(new Rect2(a, b - a).Abs().Grow(th / 2).Intersection(new Rect2(gx + f.X * cs - 2, gy + f.Y * cs - 2, cs + 4, cs + 4)), colour);
+        }
+        if (Code(p.Def) is { Length: > 0 } code) ui.Text(mid.X - 5, mid.Y - 3, code, p.Def.Kind == ModuleKind.Weapon ? Pal.White : colour);
+        // Connection points. A module joins its neighbour where two of these meet.
+        foreach (var q in p.Ports()) DrawPort(ui, q, gx, gy, cs, joined?.Contains(q) == true ? Pal.LGreen : Pal.Green);
+    }
+
+    /// <summary>Small picture of a module, fitted into a slot.</summary>
+    public static void Icon(Ui ui, Module x, Rect2 r)
+    {
+        int w = x.Def.Shape[0].Length, h = x.Def.Shape.Length;
+        float cs = MathF.Floor(Math.Min(r.Size.X - 4, r.Size.Y - 4) / Math.Max(Math.Max(w, h), 1.6f));
+        DrawPlaced(ui, new Placement(x, 0, 0, 0), MathF.Floor(r.Position.X + (r.Size.X - w * cs) / 2), MathF.Floor(r.Position.Y + (r.Size.Y - h * cs) / 2), cs, false);
+    }
+}

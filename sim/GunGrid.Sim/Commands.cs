@@ -1,0 +1,37 @@
+using System.Numerics;
+
+namespace GunGrid.Sim;
+
+public enum CommandType
+{
+    Move, AttackMove, Attack, Stop, Hold, Gather, Build, TrainWorker, Produce, CancelQueue,
+    SaveDesign, Dismantle, EquipHero, Resurrect, Rally, AutoGroup, Pickup, OpenChest, Buy, Sell, Upgrade, Lock, Return,
+}
+
+/// <summary>One module in a submitted layout, referring to an owned module by uid.</summary>
+public sealed record LayoutItem(int Uid, int X, int Y, int Rot);
+
+/// <summary>Everything a player, the AI or the playtest bridge can do. All of them submit these.</summary>
+public sealed class Command
+{
+    public CommandType Type { get; init; }
+    public int Team { get; set; }
+    public int[] Units { get; init; } = [];
+    public int Target { get; init; }
+    public float X { get; init; }
+    public float Y { get; init; }
+    /// <summary>Design id, control group, shop slot, module uid or queue index (-1 cancels an upgrade), depending on the type. Lock: 1 locks, 0 unlocks.</summary>
+    public int Arg { get; init; }
+    /// <summary>For Build: depot, factory1 or turret. For SaveDesign: the name.</summary>
+    public string? Text { get; init; }
+    public int Grid { get; init; }
+    public LayoutItem[]? Layout { get; init; }
+    /// <summary>Add to the unit's order list instead of replacing it (Shift-click).</summary>
+    public bool Queue { get; init; }
+
+    internal Vector2 Pos => new(X, Y);
+}
+
+/// <summary>Something that happened this tick, for graphics and sound only.</summary>
+public enum EventType { Shot, Hit, Explosion, Chain, Death, Built, Produced, Chest, Pickup, Deposit, Message, Crit }
+public readonly record struct SimEvent(EventType Type, Vector2 A, Vector2 B, int Id = 0, int Team = -1, DamageType Damage = 0, string? Text = null, int Parent = 0);

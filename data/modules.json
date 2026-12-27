@@ -1,0 +1,52 @@
+{
+  "damageTable": {
+    "cannon":    { "walking": 1.0, "driving": 1.0, "flying": 1.0, "structure": 1.0 },
+    "flame":     { "walking": 1.3, "driving": 1.0, "flying": 0.8, "structure": 1.0 },
+    "acid":      { "walking": 1.0, "driving": 1.0, "flying": 0.8, "structure": 1.3 },
+    "ice":       { "walking": 1.0, "driving": 1.0, "flying": 1.0, "structure": 0.8 },
+    "artillery": { "walking": 1.0, "driving": 0.8, "flying": 0.0, "structure": 1.3 },
+    "piercing":  { "walking": 0.8, "driving": 1.3, "flying": 1.0, "structure": 1.0 },
+    "flak":      { "walking": 0.8, "driving": 0.8, "flying": 1.3, "structure": 0.8 }
+  },
+  "modules": [
+    { "id": "body_walk",   "name": "Walker Chassis",  "kind": "body", "body": "walking",   "shape": ["#"],  "ports": 4, "hp": 120, "speed": 2.6, "turn": 4.0, "weight": 0, "carbon": 30, "silicon": 5,  "desc": "Four mounts. Strafes while shooting, ignores rough ground." },
+    { "id": "body_drive",  "name": "Rover Chassis",   "kind": "body", "body": "driving",   "shape": ["#"],  "ports": 4, "hp": 160, "speed": 3.6, "turn": 2.2, "weight": 0, "carbon": 35, "silicon": 5,  "desc": "Four mounts. Fast and tough, slow on rough ground." },
+    { "id": "body_fly",    "name": "Flyer Chassis",   "kind": "body", "body": "flying",    "shape": ["#"],  "ports": 1, "hp": 80,  "speed": 4.2, "turn": 3.2, "weight": 0, "weightLimit": 14, "carbon": 35, "silicon": 20, "desc": "One mount, weight limit 14. Flies over everything." },
+    { "id": "body_struct", "name": "Bunker Core",     "kind": "body", "body": "structure", "shape": ["##"], "ports": 6, "hp": 450, "speed": 0,   "turn": 1.6, "weight": 0, "carbon": 50, "silicon": 5,  "desc": "Six mounts. Built by a worker. Can rotate, cannot move." },
+    { "id": "body_hero",   "name": "Hero Frame",      "kind": "body", "body": "walking",   "shape": ["#"],  "ports": 4, "hp": 300, "speed": 3.4, "turn": 5.0, "weight": 0, "carbon": 0,  "silicon": 0, "drop": false, "desc": "The hero's own frame." },
+
+    { "id": "con_i2",     "name": "Strut 2",  "kind": "connector", "shape": ["##"],         "portsMin": 3, "portsMax": 5, "hp": 10, "weight": 1.0, "carbon": 5, "silicon": 0 },
+    { "id": "con_i3",     "name": "Strut 3",  "kind": "connector", "shape": ["###"],        "portsMin": 3, "portsMax": 6, "hp": 14, "weight": 1.5, "carbon": 6, "silicon": 0 },
+    { "id": "con_i4",     "name": "Strut 4",  "kind": "connector", "shape": ["####"],       "portsMin": 3, "portsMax": 7, "hp": 18, "weight": 2.0, "carbon": 8, "silicon": 0 },
+    { "id": "con_l",      "name": "Elbow",    "kind": "connector", "shape": ["#.", "#.", "##"], "portsMin": 4, "portsMax": 7, "hp": 18, "weight": 2.0, "carbon": 8, "silicon": 0 },
+    { "id": "con_t",      "name": "Tee",      "kind": "connector", "shape": ["###", ".#."], "portsMin": 4, "portsMax": 7, "hp": 18, "weight": 2.0, "carbon": 8, "silicon": 0 },
+    { "id": "con_s",      "name": "Zigzag",   "kind": "connector", "shape": [".##", "##."], "portsMin": 4, "portsMax": 7, "hp": 18, "weight": 2.0, "carbon": 8, "silicon": 0 },
+    { "id": "con_o",      "name": "Block",    "kind": "connector", "shape": ["##", "##"],   "portsMin": 4, "portsMax": 7, "hp": 24, "weight": 2.0, "carbon": 8, "silicon": 0 },
+    { "id": "con_x",      "name": "Cross",    "kind": "connector", "shape": [".#.", "###", ".#."], "portsMin": 5, "portsMax": 9, "hp": 24, "weight": 2.5, "carbon": 10, "silicon": 0 },
+
+    { "id": "wpn_cannon", "name": "Cannon",         "kind": "weapon", "shape": ["#"], "damageType": "cannon",    "damage": 10, "cooldown": 0.8, "range": 6.0,  "projSpeed": 12, "arc": 10, "hp": 10, "weight": 2.5, "carbon": 20, "silicon": 5,  "desc": "Neutral all-rounder." },
+    { "id": "wpn_flame",  "name": "Flamer",         "kind": "weapon", "shape": ["#"], "damageType": "flame",     "damage": 3.2, "cooldown": 0.15, "range": 3.2, "projSpeed": 9, "arc": 22, "spread": 14, "pierce": 1, "hp": 14, "weight": 2.0, "carbon": 25, "silicon": 5, "desc": "Short range, high damage. Strong against walkers." },
+    { "id": "wpn_acid",   "name": "Acid Sprayer",   "kind": "weapon", "shape": ["#"], "damageType": "acid",      "damage": 6, "cooldown": 1.0, "range": 5.0, "projSpeed": 9, "arc": 12, "splash": 0.8, "dot": 8, "hp": 10, "weight": 2.5, "carbon": 20, "silicon": 10, "desc": "Burns over 3 seconds. Strong against structures." },
+    { "id": "wpn_ice",    "name": "Cryo Lance",     "kind": "weapon", "shape": ["#"], "damageType": "ice",       "damage": 7, "cooldown": 0.8, "range": 5.5, "projSpeed": 14, "arc": 10, "slow": 0.35, "hp": 10, "weight": 2.0, "carbon": 15, "silicon": 15, "desc": "Slows movement, turning and fire rate." },
+    { "id": "wpn_arty",   "name": "Howitzer",       "kind": "weapon", "shape": ["#"], "damageType": "artillery", "damage": 34, "cooldown": 3.2, "range": 10.5, "minRange": 3.0, "projSpeed": 7, "arc": 8, "splash": 1.3, "lob": true, "hp": 8, "weight": 4.0, "carbon": 35, "silicon": 15, "desc": "Long-range splash. Cannot hit flyers or close targets." },
+    { "id": "wpn_ap",     "name": "Railgun",        "kind": "weapon", "shape": ["#"], "damageType": "piercing",  "damage": 27, "cooldown": 2.0, "range": 7.5, "projSpeed": 24, "arc": 6, "pierce": 1, "hp": 8, "weight": 3.0, "carbon": 25, "silicon": 20, "desc": "Slow heavy shots. Strong against rovers." },
+    { "id": "wpn_flak",   "name": "Flak Gun",       "kind": "weapon", "shape": ["#"], "damageType": "flak",      "damage": 5, "cooldown": 0.45, "range": 7.0, "projSpeed": 16, "arc": 14, "splash": 0.7, "hp": 10, "weight": 2.5, "carbon": 20, "silicon": 10, "desc": "Bursting shells. Strong against flyers." },
+
+    { "id": "pas_multi",     "name": "Multishot",       "kind": "passive", "shape": ["#"], "effect": "multishot", "value": 1,    "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 15, "silicon": 20, "desc": "Doubles shots; each shot does 20% less." },
+    { "id": "pas_rate",      "name": "Overclock",       "kind": "passive", "shape": ["#"], "effect": "rate",      "value": 0.4,  "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 15, "desc": "+40% fire rate." },
+    { "id": "pas_velocity",  "name": "Accelerator",     "kind": "passive", "shape": ["#"], "effect": "velocity",  "value": 0.6,  "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 10, "desc": "+60% shot speed, +15% damage." },
+    { "id": "pas_range",     "name": "Range Extender",  "kind": "passive", "shape": ["#"], "effect": "range",     "value": 0.3,  "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 15, "desc": "+30% range." },
+    { "id": "pas_chain",     "name": "Chain Arc",       "kind": "passive", "shape": ["#"], "effect": "chain",     "value": 2,    "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 25, "desc": "Hits arc to 2 more enemies for 50% damage. Stacks." },
+    { "id": "pas_crit",      "name": "Weak-Point Scan", "kind": "passive", "shape": ["#"], "effect": "crit",      "value": 0.2,  "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 20, "desc": "+20% chance of triple damage." },
+    { "id": "pas_homing",    "name": "Homing Core",     "kind": "passive", "shape": ["#"], "effect": "homing",    "value": 2.5,  "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 20, "desc": "Shots curve toward enemies. Wider firing arc." },
+    { "id": "pas_pierce",    "name": "Penetrator",      "kind": "passive", "shape": ["#"], "effect": "pierce",    "value": 2,    "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 15, "silicon": 15, "desc": "Shots pass through 2 more enemies and ignore shields." },
+    { "id": "pas_crossfire", "name": "Crossfire Link",  "kind": "passive", "shape": ["#"], "effect": "crossfire", "value": 0.75, "tag": "offense",  "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 15, "desc": "+75% damage for weapons with another weapon facing the opposite way." },
+    { "id": "pas_shield",    "name": "Shield Cell",     "kind": "passive", "shape": ["#"], "effect": "shield",    "value": 70,   "tag": "defense",  "global": true, "hp": 5, "weight": 1.5, "carbon": 15, "silicon": 20, "desc": "Whole unit: +70 recharging shield." },
+    { "id": "pas_servo",     "name": "Servo Motors",    "kind": "passive", "shape": ["#"], "effect": "servo",     "value": 0.3,  "tag": "mobility", "global": true, "hp": 5, "weight": 0.5, "carbon": 10, "silicon": 10, "desc": "Whole unit: +30% move and turn speed." },
+    { "id": "pas_stealth",   "name": "Phase Cloak",     "kind": "passive", "shape": ["#"], "effect": "stealth",   "value": 1,    "tag": "stealth",  "global": true, "hp": 5, "weight": 1.0, "carbon": 15, "silicon": 30, "desc": "Whole unit: invisible until it fires." },
+    { "id": "pas_detect",    "name": "Detector",        "kind": "passive", "shape": ["#"], "effect": "detect",    "value": 8,    "tag": "detect",   "global": true, "hp": 5, "weight": 1.0, "carbon": 10, "silicon": 15, "desc": "Whole unit: reveals cloaked enemies within 8 tiles." },
+    { "id": "pas_sight",     "name": "Sensor Mast",     "kind": "passive", "shape": ["#"], "effect": "sight",     "value": 3,    "tag": "detect",   "global": true, "hp": 5, "weight": 0.5, "carbon": 10, "silicon": 10, "desc": "Whole unit: +3 sight range." },
+    { "id": "pas_anchor",    "name": "Siege Anchor",    "kind": "passive", "shape": ["#"], "effect": "anchor",    "value": 0.5,  "tag": "offense",  "global": true, "hp": 5, "weight": 2.0, "carbon": 20, "silicon": 25, "desc": "Whole unit: can lock in place for +50% damage and +40% range. Still turns. Sight stays the same, so bring a scout. Walkers and rovers only." },
+    { "id": "pas_replicate", "name": "Self-Replicator", "kind": "passive", "shape": ["#"], "effect": "replicate", "value": 40,   "tag": "special",  "global": true, "hp": 5, "weight": 2.0, "carbon": 20, "silicon": 30, "desc": "Whole unit: builds a copy every 40 seconds, at normal cost. Copies cannot replicate." }
+  ]
+}

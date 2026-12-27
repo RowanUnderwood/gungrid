@@ -1,0 +1,11 @@
+.tools/
+.cache/
+build/
+bin/
+obj/
+.godot/
+.vs/
+__pycache__/
+*.user
+.venv/
+playtests/

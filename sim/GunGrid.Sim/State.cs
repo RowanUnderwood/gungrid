@@ -1,0 +1,130 @@
+using System.Numerics;
+
+namespace GunGrid.Sim;
+
+public enum Kind { Unit, Hero, Worker, Base, Depot, Factory, Turret, Resource, Chest, Shop, Item }
+public enum OrderType { Idle, Move, AttackMove, Attack, Hold, Gather, Build, Pickup, OpenChest }
+
+public sealed class Order
+{
+    public OrderType Type;
+    public Vector2 Pos;
+    public int Target;
+    public string Build = "";
+    public int DesignId;
+    /// <summary>Chosen by the worker itself, so it may change its mind.</summary>
+    public bool Auto;
+}
+
+public sealed class Entity
+{
+    public int Id;
+    public int Team;
+    public Kind Kind;
+    public Vector2 Pos, PrevPos, Vel;
+    public float Facing, PrevFacing, Radius = 0.4f;
+    public float Hp, MaxHp, Shield, MaxShield, Speed, TurnRate, Sight = 8, DamageMul = 1;
+    public BodyType Body;
+    public Design? Design;
+    public Mount[] Mounts = [];
+    internal Mount[] FreeMounts = [], LockedMounts = [];
+    /// <summary>Siege Anchor: LockProgress runs from 0 (free) to 1 (locked). The unit cannot move unless it is 0.</summary>
+    public bool CanLock, LockWanted; public float LockProgress;
+    public bool Locked => LockProgress >= 1;
+    public float[] Cooldowns = [];
+    public int Cap;
+
+    public Order Order = new();
+    public readonly List<Order> Queue = [];
+    public Vector2 Home;            // guards return here
+    public int TargetId, AimDir = -1;
+    internal Vector2 Waypoint;
+    internal readonly List<int> Nearby = [];
+    internal int HitByTeam = -1, HitByDesign;
+    public int LastHitTick = -1000, LastShotTick = -1000, LastMoveTick;
+    public float SlowUntil, Slow, DotLeft, DotRate;
+    internal float StuckTime;
+
+    public bool Stealth, IsCopy;
+    public float DetectRange, ReplicateSeconds, ReplicateTimer;
+    /// <summary>Bit per team that currently detects this cloaked unit.</summary>
+    public int DetectedBy;
+
+    // Workers
+    public int Cargo; public bool CargoSilicon; public float WorkTimer; public int ResourceId;
+    /// <summary>The base or depot this worker gathers around. 0: choose the nearest.</summary>
+    public int SiteId;
+    // Resources
+    public bool IsSilicon; public int Amount;
+    // Buildings
+    public int Footprint, Tier; public float BuildLeft, BuildTotal;
+    public bool Done => BuildLeft <= 0;
+    public readonly List<int> Production = []; // design ids; 0 is a worker, -1 the hero
+    public float UpgradeLeft, UpgradeTotal;
+    public float Progress; public Vector2? Rally; public int AutoGroup;
+    // Loot
+    public Module? Item; public readonly List<Module> Carried = [];
+    public Offer?[] Offers = [];
+    /// <summary>Control group the unit should join when it leaves the factory.</summary>
+    public int BornGroup;
+
+    public bool Alive => Hp > 0;
+    public bool IsBuilding => Footprint > 0;
+    public bool Mobile => Kind is Kind.Unit or Kind.Hero or Kind.Worker;
+    public bool Targetable => Kind is Kind.Unit or Kind.Hero or Kind.Worker or Kind.Base or Kind.Depot or Kind.Factory or Kind.Turret;
+    public bool Cloaked(int tick) => Stealth && tick - LastShotTick > 60 && tick - LastHitTick > 30;
+}
+
+public sealed record Offer(Module Module, int Carbon, int Silicon);
+
+public enum ModuleState { Pool, Used, Retooling }
+
+public sealed class Owned(Module module)
+{
+    public Module Module { get; } = module;
+    public ModuleState State;
+    public int DesignId;      // when used; the hero's loadout is -1
+    public int ReadyTick;     // when retooling ends
+}
+
+public sealed class Team
+{
+    public int Index;
+    public int Carbon, Silicon, CapUsed, CapMax;
+    public readonly SortedDictionary<int, Owned> Modules = [];
+    public readonly SortedDictionary<int, Design> Designs = [];
+    public Design HeroDesign = null!;
+    public int HeroId, BaseId, HeroDeaths, LootCursor;
+    public float HeroHp, HeroSpeed, HeroDamage;
+    public Offer?[] Shop = new Offer?[4];
+    public bool[] Visible = [], Explored = [];
+    // Statistics for playtesting
+    public int Tier2Tick, Tier3Tick;
+    public readonly SortedDictionary<int, Tally> Tallies = [];
+    public int UnitsBuilt, UnitsLost, ModulesFound, ChestsOpened, Gathered;
+    public float DamageDealt;
+    /// <summary>How many units containing each module were built.</summary>
+    public readonly SortedDictionary<string, int> Fielded = [];
+}
+
+public sealed class Projectile
+{
+    public Vector2 Pos, Prev, Vel, Goal;
+    public float Life, Damage, Splash, Homing, Slow, Dot;
+    public int Team, Source, DesignId, Chain, Pierce, FromHeight;
+    public DamageType Type;
+    public bool Lob, IgnoreShield, Crit;
+    public float LobTotal;
+    public readonly int[] Hits = new int[8];
+    public int HitCount;
+}
+
+/// <summary>What one design achieved. Id -1 is the hero, 0 is anything without a design.</summary>
+public sealed class Tally
+{
+    public string Name = "";
+    public int Built, Lost, Kills, Cost;
+    public float Damage;
+    /// <summary>Resource value of what it destroyed.</summary>
+    public int KillValue;
+}

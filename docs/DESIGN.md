@@ -1,0 +1,24 @@
+# Design as built
+
+The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype does and where it differs.
+
+- **Grid:** a design is a connected set of modules on a 4x4, 6x6 or 8x8 grid (factory tier 1, 2, 3). Modules connect where connection points meet. Weapons fire away from the grid toward the side they face.
+- **Connector groups:** a passive affects every weapon on the same connectors. The designer outlines the group under the mouse.
+- **Facing:** units turn to use a better side only if it adds at least 25% DPS after turn time.
+- **Workers:** four per node and side. Each one belongs to the nearest base or depot with explored nodes within 10 tiles and never moves to another site by itself; spare workers wait beside it. Buildings keep 2 tiles away from nodes.
+- **Factories:** tiers 2 and 3 are upgrades (250/150 and 450/350). Higher tiers work 25% and 50% faster. Build time is the sum of the modules: body 6 s, weapon 4, passive 3, connector 2.
+- **Ramps:** the lower half is open from the side, the upper half only from high ground.
+- **Siege Anchor:** locks a walker or rover for +50% damage and +40% range. It gives no sight, so it needs a scout.
+- **AI after a failed attack:** goes for outlying buildings it has seen; if there are none, it returns by another route, with other units, or stronger.
+- **Cap:** body 1, weapon 2, passive 1, connector 0. Depots raise it.
+- **Dismantling or changing a design:** removed modules come back after 10 seconds.
+- **Self-Replicator:** copies use cap, cost resources and cannot copy themselves.
+- **Loot:** decided when a chest is opened. Both sides walk through the same shuffled sequence.
+- **Hero:** carries up to 6 modules; they count only once brought home. Death drops them. Bringing the hero back costs more each time and takes a place in the main base queue.
+- **Mined-out deposits** still give a trickle, so a match cannot run dry.
+- **Slow-mo:** 25% speed while the designer is open (T toggles).
+- **Match logs:** every skirmish is recorded in `playtests/`; see `PLAYTEST.md`.
+- **Simulation:** 30 ticks per second, seeded. Same seed and commands give the same match on the same build and CPU type; other combinations are not promised.
+- **Colours:** shaders output exact 16-colour Tandy values. Interface lines also use one extra dark grey (#333333).
+
+**Not in this build:** drones, time bubble, minelayer, melee, medic, auto-buffs, luck, merchant's favor, campaign, other factions, procedural maps, multiplayer, controllers, music, generated art and voices.

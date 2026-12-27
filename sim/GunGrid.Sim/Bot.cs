@@ -1,0 +1,602 @@
+using System.Numerics;
+
+namespace GunGrid.Sim;
+
+/// <summary>Builds legal layouts from a set of owned modules by random growth, and keeps the best one.</summary>
+public static class DesignSearch
+{
+    public static List<Placement>? Best(IReadOnlyList<Module> pool, Module body, int grid, int attempts, int maxModules, Rng rng, Func<Design, float> score, IReadOnlyList<Placement>? fixedParts = null)
+    {
+        List<Placement>? best = null;
+        float bestScore = 0;
+        for (int a = 0; a < attempts; a++)
+        {
+            var list = Grow(pool, body, grid, maxModules, rng, fixedParts);
+            var d = new Design(grid, list);
+            if (!d.Valid) continue;
+            float s = score(d);
+            if (s > bestScore) { bestScore = s; best = list; }
+        }
+        return best == null ? null : Prune(best, grid, score);
+    }
+
+    /// <summary>Removes connectors that add cost and weight but nothing else.</summary>
+    static List<Placement> Prune(List<Placement> parts, int grid, Func<Design, float> score)
+    {
+        for (bool again = true; again;)
+        {
+            again = false;
+            float now = score(new Design(grid, parts));
+            for (int i = parts.Count - 1; i >= 0; i--)
+            {
+                if (parts[i].Def.Kind != ModuleKind.Connector) continue;
+                var fewer = parts.Where((_, k) => k != i).ToList();
+                var d = new Design(grid, fewer);
+                if (!d.Valid || score(d) < now) continue;
+                parts = fewer; again = true;
+                break;
+            }
+        }
+        return parts;
+    }
+
+    static List<Placement> Grow(IReadOnlyList<Module> pool, Module body, int grid, int maxModules, Rng rng, IReadOnlyList<Placement>? fixedParts)
+    {
+        var placed = new List<Placement>();
+        var used = new HashSet<Cell>();
+        var keepClear = new HashSet<Cell>(); // cells in front of muzzles
+        var open = new List<Port>();
+        void Put(Placement p)
+        {
+            placed.Add(p);
+            foreach (var c in p.Cells()) used.Add(c);
+            if (p.Def.Kind is ModuleKind.Body or ModuleKind.Connector) open.AddRange(p.Ports());
+            if (p.Def.Kind == ModuleKind.Weapon) keepClear.Add(p.Cells().First().Step(p.Facing));
+        }
+        if (fixedParts != null) foreach (var p in fixedParts) Put(p);
+        else
+        {
+            int rot = rng.Next(4);
+            int w = rot % 2 == 0 ? body.Def.Shape[0].Length : body.Def.Shape.Length, h = rot % 2 == 0 ? body.Def.Shape.Length : body.Def.Shape[0].Length;
+            Put(new(body, rng.Next(grid - w + 1), rng.Next(grid - h + 1), rot));
+        }
+
+        var left = pool.Where(m => m != body && m.Def.Kind != ModuleKind.Body).ToList();
+        rng.Shuffle(left);
+        // Connectors first half of the time, since they open more places.
+        if (rng.Next(2) == 0) left = [.. left.OrderBy(m => m.Def.Kind == ModuleKind.Connector ? 0 : 1)];
+        int limit = 2 + rng.Next(Math.Max(1, maxModules - 1));
+        bool mostlyForward = rng.Next(3) != 0;
+        foreach (var m in left)
+        {
+            if (placed.Count >= limit) break;
+            for (int t = 0; t < 14; t++)
+            {
+                if (open.Count == 0) return placed;
+                var at = open[rng.Next(open.Count)];
+                var cell = at.Cell.Step(at.Dir);
+                if (used.Contains(cell) || keepClear.Contains(cell)) continue;
+                int rot = m.Def.Kind == ModuleKind.Weapon && mostlyForward && t < 9 ? 0 : rng.Next(4);
+                var ghost = new Placement(m, 0, 0, rot);
+                var fits = ghost.Ports().Where(p => p.Dir == (at.Dir + 2) % 4).ToList();
+                if (fits.Count == 0) continue;
+                var via = fits[rng.Next(fits.Count)].Cell;
+                var p = ghost with { X = cell.X - via.X, Y = cell.Y - via.Y };
+                if (p.Cells().Any(c => c.X < 0 || c.Y < 0 || c.X >= grid || c.Y >= grid || used.Contains(c) || keepClear.Contains(c))) continue;
+                if (m.Def.Kind == ModuleKind.Weapon && used.Contains(p.Cells().First().Step(p.Facing))) continue;
+                Put(p);
+                break;
+            }
+        }
+        return placed;
+    }
+
+    /// <summary>Combat value for the price. Rewards front damage most, other sides a little.</summary>
+    public static float Score(Design d)
+    {
+        var s = d.Stats;
+        if (s.Mounts.Length == 0) return 0;
+        float main = 0, rest = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            float v = 0;
+            foreach (var m in s.Mounts)
+                if (m.Dir == i)
+                    v += m.Dps * (0.55f + Math.Min(m.Range, 10) * 0.075f) * (1 + 0.2f * m.Chain + 0.12f * m.Pierce + (m.Def.Splash > 0 ? 0.35f : 0) + (m.Homing > 0 ? 0.15f : 0) + m.Def.Slow * 0.8f) * (m.Def.Lob ? 0.55f : 1);
+            if (v > main) { rest += main; main = v; } else rest += v;
+        }
+        float hp = s.MaxHp + s.MaxShield * 1.4f;
+        float speed = s.Body == BodyType.Structure ? 1 : (s.Body == BodyType.Flying ? 1.25f : 1) * (0.7f + 0.3f * Math.Min(1.4f, s.Speed / 2.6f));
+        float extra = 1 + (s.Stealth ? 0.15f : 0) + (s.DetectRange > 0 ? 0.05f : 0) + (s.SightBonus > 0 ? 0.04f : 0) + (s.Anchor ? 0.2f : 0) + (s.ReplicateSeconds > 0 ? 0.3f : 0);
+        return MathF.Sqrt((main + rest * 0.3f) * hp) * speed * extra / MathF.Pow(60 + s.Carbon + s.Silicon * 1.3f, 0.55f);
+    }
+}
+
+/// <summary>
+/// AI opponent. It uses the same commands as a player and only looks at entities its team can see. Like a player
+/// who knows the map, it is told where chests, resources and the enemy start are, but not what is there now.
+/// </summary>
+public sealed class Bot
+{
+    readonly World _w;
+    readonly Team _t;
+    readonly Rng _rng;
+    readonly int _workers, _firstWave;
+    readonly float _shopping, _firstAttack;
+    readonly HashSet<Vector2> _looted = [];
+    int _wave, _launchCap, _main, _second, _turret, _lastDesignTick = -99999, _poolSeen = -1, _lastWaveTick;
+    bool _attacking;
+    HashSet<int> _strike = [];
+    readonly HashSet<int> _claimed = [];
+    Vector2 _home, _enemy, _muster;
+    List<Vector2> _route = [], _launchRoute = [], _failRoute = [];
+
+    // What it remembers about the enemy
+    readonly SortedDictionary<int, Vector2> _known = [];  // buildings seen
+    readonly float[] _seen = new float[4];                // value of units seen, by body type
+    readonly List<Vector2> _outposts = [];                // expansion sites on its own side
+    readonly List<Vector2> _enemyOutposts = [];
+    Vector2? _raid;
+    Vector2 _outpostGate => _home; // reachability is measured toward one fixed goal, so a single cached path field serves every candidate
+    int _pioneers, _savingSince, _failCap, _fails, _need, _scout, _outpostRetry, _bodyLockUntil;
+    BodyType? _avoidBody;
+    bool _saving;
+    /// <summary>Attacks launched so far, for tests: what each aimed at and how large it was.</summary>
+    public readonly List<(Vector2 goal, bool raid, Vector2? via, int cap)> Attacks = [];
+    /// <summary>How each attack ended: where its last units were, when, and whether it failed.</summary>
+    public readonly List<(Vector2 at, float seconds, bool failed)> Ends = [];
+    public int Fails => _fails;
+    public int Side => _t.Index;
+    /// <summary>One line on what it is up to, for traces.</summary>
+    public string Mind => $"need {_need} fails {_fails}{(_attacking ? " attacking" : "")}{(_saving ? " saving" : "")} looted {_looted.Count}";
+    Vector2 _strikeAt;
+
+    public Bot(World w, int team, ulong seed)
+    {
+        _w = w; _t = w.Teams[team];
+        _rng = new Rng(seed * 31 + (ulong)team * 977 + 5);
+        _workers = _rng.Range(12, 15);
+        _firstWave = _rng.Range(20, 34);
+        _firstAttack = _rng.Range(270f, 390f); // time for a player to find their feet
+        _shopping = _rng.Range(0.7f, 1.6f);
+        var bases = w.Map.Spots.Where(s => s.Kind == "base").Select(s => s.Pos).ToList();
+        (_home, _enemy) = (bases[team], bases[1 - team]);
+        _muster = _home + (_enemy - _home) * 0.13f;
+        var nodes = w.Map.Spots.Where(s => s.Kind is "carbon" or "silicon" && bases.All(b => Vector2.Distance(b, s.Pos) > 12)).Select(s => s.Pos).ToList();
+        while (nodes.Count > 0)
+        {
+            var near = nodes.Where(p => Vector2.Distance(p, nodes[0]) < 10).ToList();
+            var mid = near.Aggregate(Vector2.Zero, (a, p) => a + p) / near.Count;
+            (Vector2.Distance(mid, _home) < Vector2.Distance(mid, _enemy) ? _outposts : _enemyOutposts).Add(mid);
+            nodes.RemoveAll(near.Contains);
+        }
+        _outposts.Sort((a, b) => Vector2.Distance(a, _home).CompareTo(Vector2.Distance(b, _home)));
+    }
+
+    int Mirror => _t.Index == 0 ? 1 : -1;
+    void Do(Command c) { c.Team = _t.Index; _w.Submit(c); }
+    IEnumerable<Entity> Own(Kind k) => _w.Entities.Where(e => e.Team == _t.Index && e.Kind == k);
+    IEnumerable<Entity> Enemies => _w.Entities.Where(e => e.Team == 1 - _t.Index && e.Targetable && _w.CanSee(_t.Index, e));
+
+    public void Step()
+    {
+        if (_w.Winner >= 0 || _w.Options.Arena) return;
+        int phase = (_w.Tick + _t.Index * 7) % 30;
+        if (phase == 0) Economy();
+        if (phase == 6) Designs();
+        if (phase == 12) Production();
+        if (phase == 18 || phase == 3) HeroThink();
+        if (phase == 24) Army();
+    }
+
+    // ---------------------------------------------------------------- economy
+
+    void Economy()
+    {
+        if (_w.Find(_t.BaseId) is not { } home) return;
+        int workers = Own(Kind.Worker).Count();
+        bool grown = _outposts.Any(Held);
+        if (workers < (grown ? World.MaxWorkers : _workers) && home.Production.Count == 0 && (_t.Carbon >= World.WorkerCost || workers == 0)) Do(new() { Type = CommandType.TrainWorker });
+
+        // Finish sites whose builder died.
+        var building = Own(Kind.Worker).Where(e => e.Order.Type == OrderType.Build).ToList();
+        foreach (var site in Own(Kind.Depot).Concat(Own(Kind.Factory)).Concat(Own(Kind.Turret)).Where(e => !e.Done))
+            if (!building.Any(b => b.Order.Target == site.Id) && FreeWorker(site.Pos) is { } h) { Do(new() { Type = CommandType.Build, Units = [h.Id], Text = "depot", Target = site.Id }); return; }
+        if (building.Count >= 2) return;
+
+        SendIdleWorkers();
+        var fs = Own(Kind.Factory).ToList();
+        int f1 = fs.Count, tier = fs.Count == 0 ? 0 : fs.Max(f => f.Tier);
+        bool Pending(string what) => building.Any(b => b.Order.Build == what);
+        int spare = _t.CapMax - _t.CapUsed;
+        bool tight = spare < 8 + f1 * 3 || (_need > _t.CapMax * 0.85f && spare < 40);
+
+        // Upgrades come first once it is time for them; production pauses to save up.
+        bool upgrading = fs.Any(f => f.UpgradeLeft > 0);
+        bool due = f1 > 0 && !upgrading && ((tier == 1 && _w.Seconds > 150) || (tier == 2 && _w.Seconds > 330));
+        // Saving is limited in time, so a poor economy still fields an army.
+        bool save = due && Own(Kind.Unit).Sum(e => e.Cap) >= 10;
+        if (!save) _savingSince = _w.Tick;
+        _saving = save && (_w.Tick - _savingSince) % (150 * World.TicksPerSecond) < 90 * World.TicksPerSecond;
+        if (!upgrading && fs.Where(f => f.Done && f.Tier < 3).OrderByDescending(f => f.Tier).FirstOrDefault() is { } up)
+        {
+            var (uc, us, _) = World.UpgradeCost(up.Tier);
+            if (_t.Carbon >= uc + (due ? 0 : _t.Designs.ContainsKey(_second) ? 200 : 50) && _t.Silicon >= us && (due || _w.Seconds > 330)) { Do(new() { Type = CommandType.Upgrade, Units = [up.Id] }); return; }
+        }
+
+        string? want = null; int arg = 0;
+        if (f1 == 0) want = "factory1";
+        else if (tight && _t.CapMax < World.MaxCap && !Pending("depot") && !Own(Kind.Depot).Any(d => !d.Done)) want = "depot";
+        else if (!Pending("depot") && workers >= 11 && Outpost() is { } site)
+        {
+            if (_t.Carbon < 80) return;
+            if (FreeWorker(site) is { } pioneer) { Do(new() { Type = CommandType.Build, Units = [pioneer.Id], Text = "depot", X = site.X, Y = site.Y }); _outpostRetry = _w.Tick + (60 + 60 * _pioneers++) * World.TicksPerSecond; }
+            return;
+        }
+        else if (_saving) return;
+        else if (_turret != 0 && _t.Designs.ContainsKey(_turret) && _w.Seconds > 200 && Own(Kind.Turret).Count() < 3 && spare > 12) { want = "turret"; arg = _turret; }
+        else if (_t.Carbon > 300 && f1 < 4 && (f1 < 2 || _t.Designs.ContainsKey(_second))) want = "factory1";
+        if (want == null || Pending(want)) { Shop(); return; }
+        var (c, s, _) = World.BuildCost(_t, want, arg);
+        if (_t.Carbon < c || _t.Silicon < s) return;
+        if (FindSite(World.BuildSize(want), want == "turret") is { } spot && FreeWorker(spot) is { } b2)
+            Do(new() { Type = CommandType.Build, Units = [b2.Id], Text = want, Arg = arg, X = spot.X, Y = spot.Y });
+    }
+
+    /// <summary>Whether an outpost has a depot of ours.</summary>
+    bool Held(Vector2 outpost) => Own(Kind.Depot).Any(d => Vector2.Distance(d.Pos, outpost) < 10);
+
+    /// <summary>A place for a depot at the nearest free outpost whose guards are gone.</summary>
+    Vector2? Outpost()
+    {
+        if (_w.Tick < _outpostRetry || _w.Seconds < 120) return null;
+        foreach (var o in _outposts)
+        {
+            if (Held(o) || _w.Map.Spots.Any(s => s.Kind == "chest" && !_looted.Contains(s.Pos) && Vector2.Distance(s.Pos, o) < 10)) continue;
+            Vector2? best = null; float bd = float.MaxValue;
+            for (int y = -7; y <= 7; y++)
+                for (int x = -7; x <= 7; x++)
+                {
+                    var p = new Vector2(MathF.Round(o.X) + x * Mirror, MathF.Round(o.Y) + y * Mirror);
+                    float d = Vector2.Distance(p, o) + Vector2.Distance(p, _home) * 0.1f;
+                    if (d < bd && _w.BuildProblem(_t.Index, "depot", p) == null && _w.Paths.Distance(p, _outpostGate, BodyType.Walking) < 1000) { bd = d; best = p; }
+                }
+            if (best != null) return best;
+        }
+        return null;
+    }
+
+    /// <summary>Workers never change site by themselves, so the AI orders its spare ones to an outpost.</summary>
+    void SendIdleWorkers()
+    {
+        var idle = Own(Kind.Worker).Where(e => e.Order.Type == OrderType.Idle).ToList();
+        if (idle.Count == 0) return;
+        foreach (var o in _outposts)
+        {
+            if (!Own(Kind.Depot).Any(d => d.Done && Vector2.Distance(d.Pos, o) < 10)) continue;
+            foreach (var r in _w.Entities.Where(r => r.Kind == Kind.Resource && r.Amount > 0 && Vector2.Distance(r.Pos, o) < 8 && _t.Explored[_w.Map.IndexOf(r.Pos)]))
+                if (Own(Kind.Worker).Count(e => e.Order.Type == OrderType.Gather && e.Order.Target == r.Id) < World.NodeSlots) { Do(new() { Type = CommandType.Gather, Units = [idle[0].Id], Target = r.Id }); return; }
+        }
+    }
+
+    Entity? FreeWorker(Vector2 near) => Own(Kind.Worker).Where(e => e.Order.Type is OrderType.Gather or OrderType.Idle).MinBy(e => Vector2.Distance(e.Pos, near) + (e.Cargo > 0 ? 3 : 0));
+
+    Vector2? FindSite(int size, bool forward)
+    {
+        var dir = Vector2.Normalize(_enemy - _home);
+        for (int i = 0; i < 150; i++)
+        {
+            float a = _rng.Range(0, MathF.Tau), r = _rng.Range(4.5f, 9f + i * 0.06f); // look further out as the base fills up
+            var p = _home + (forward ? dir * 4 : dir * 1.5f) + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+            p = new(MathF.Round(p.X), MathF.Round(p.Y));
+            float off = size % 2 == 1 ? 0.5f : 0;
+            p += new Vector2(off);
+            int x = (int)MathF.Round(p.X - size / 2f) - 1, y = (int)MathF.Round(p.Y - size / 2f) - 1;
+            if (!_w.Map.CanPlace(x, y, size + 2)) continue; // leave walking room
+            if (_w.BuildProblem(_t.Index, size == 3 ? "factory1" : "depot", p) != null || _w.Entities.Any(e => e.Kind == Kind.Resource && Vector2.Distance((e.Pos + _home) / 2, p) < 3f)) continue;
+            return p;
+        }
+        return null;
+    }
+
+    void Shop()
+    {
+        if (_t.Designs.Count == 0) return;
+        for (int i = 0; i < _t.Shop.Length; i++)
+            if (_t.Shop[i] is { } o && o.Module.Def.Kind != ModuleKind.Body && _t.Carbon > (o.Carbon + 130) * _shopping && _t.Silicon > (o.Silicon + 60) * _shopping && !_saving)
+            {
+                int have = _t.Modules.Values.Count(m => m.State == ModuleState.Pool && m.Module.Def.Kind == o.Module.Def.Kind);
+                if (have >= 3) continue;
+                Do(new() { Type = CommandType.Buy, Arg = i });
+                return;
+            }
+    }
+
+    // ---------------------------------------------------------------- designs
+
+    void Designs()
+    {
+        int pool = _t.Modules.Values.Count(o => o.State == ModuleState.Pool);
+        int tier = Own(Kind.Factory).Where(f => f.Done).Select(f => f.Tier).DefaultIfEmpty(1).Max();
+        int grid = World.GridForTier(tier);
+        // The second design fits the smallest factory, so none stands idle.
+        int small = World.GridForTier(Own(Kind.Factory).Where(f => f.Done).Select(f => f.Tier).DefaultIfEmpty(1).Min());
+        bool first = !_t.Designs.ContainsKey(_main);
+        if (!first && (_w.Tick - _lastDesignTick < 45 * World.TicksPerSecond || pool + grid * 100 == _poolSeen)) return;
+        _lastDesignTick = _w.Tick;
+        _poolSeen = pool + grid * 100;
+
+        _claimed.Clear();
+        _main = Improve(_main, grid, false, 1.2f, reserve: first ? 1 : 0);
+        if (first) return;
+        if (_t.Modules.Values.Count(o => o.State == ModuleState.Pool && o.Module.Def.Kind == ModuleKind.Weapon) > 0) _second = Improve(_second, small, false, 1.3f, 0);
+        else if (_w.Seconds > 150) _turret = Improve(_turret, 4, true, 1.5f, 0);
+    }
+
+    /// <summary>Searches for a better version of a design using its own modules plus the pool.</summary>
+    int Improve(int id, int grid, bool structure, float needed, int reserve)
+    {
+        var old = _t.Designs.GetValueOrDefault(id);
+        var mods = _t.Modules.Values.Where(o => !_claimed.Contains(o.Module.Uid)).Where(o => o.State == ModuleState.Pool || (old != null && o.State == ModuleState.Used && o.DesignId == id)).Select(o => o.Module).ToList();
+        if (reserve > 0) { var g = mods.Where(m => m.Def.Kind == ModuleKind.Weapon).Skip(1).FirstOrDefault(); if (g != null) mods.Remove(g); }
+        List<Placement>? best = null; float score = old == null || old.GridSize > grid ? 0 : Value(old) * needed;
+        var bodies = mods.Where(m => m.Def.Kind == ModuleKind.Body && (m.Def.Body == BodyType.Structure) == structure).ToList();
+        if (id == _main && old != null && !structure)
+        {
+            // After a failed attack, try another kind of unit even if it looks somewhat weaker, and give it time to prove itself.
+            if (_avoidBody is { } bad)
+            {
+                _avoidBody = null;
+                if (bodies.Any(b => b.Def.Body != bad)) { bodies.RemoveAll(b => b.Def.Body == bad); score *= 0.6f; _bodyLockUntil = _w.Tick + 180 * World.TicksPerSecond; }
+            }
+            else if (_w.Tick < _bodyLockUntil) bodies.RemoveAll(b => b.Def.Body != old.Body);
+        }
+        foreach (var body in bodies)
+        {
+            var b = DesignSearch.Best(mods, body, grid, 160, grid switch { 4 => 9, 6 => 14, _ => 20 }, _rng, Value);
+            if (b == null) continue;
+            float s = Value(new Design(grid, b));
+            if (s > score) { score = s; best = b; }
+        }
+        if (best == null) return id;
+        _claimed.UnionWith(best.Select(p => p.Module.Uid)); // saved next tick, so keep the other searches away from them
+        Do(new() { Type = CommandType.SaveDesign, Arg = old == null ? 0 : id, Grid = grid, Text = structure ? "Bulwark" : "Mk " + (_w.Tick / 1800 + 1), Layout = [.. best.Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot))] });
+        return old == null ? _w.PeekDesignId : id;
+    }
+
+    /// <summary>Design score, weighted by how well its guns suit the enemy units seen so far.</summary>
+    float Value(Design d)
+    {
+        float s = DesignSearch.Score(d), seen = _seen.Sum(), dps = d.Stats.Mounts.Sum(m => m.Dps);
+        if (seen < 200 || dps <= 0) return s;
+        float fit = 0;
+        for (int b = 0; b < 4; b++) fit += _seen[b] / seen * d.Stats.Mounts.Sum(m => m.Dps * ModuleDb.Multiplier(m.Def.DamageType, (BodyType)b)) / dps;
+        return s * MathF.Pow(Math.Max(0.1f, fit), 1.5f);
+    }
+
+    void Production()
+    {
+        if (_saving && !Enemies.Any(e => e.Kind != Kind.Worker && Vector2.Distance(e.Pos, _home) < 18)) return;
+        var fs = Own(Kind.Factory).Where(f => f.Done).ToList();
+        if (fs.Count == 0) return;
+        // Save up for a fallen hero once there is some army to defend with.
+        var (hc, hs) = _w.ResurrectCost(_t);
+        if (_t.HeroId == 0 && !_w.HeroQueued(_t) && (_t.Carbon < hc || _t.Silicon < hs) && hc <= 400 && Own(Kind.Unit).Sum(e => e.Cap) >= 30) return;
+        foreach (var f in fs)
+        {
+            if (f.Production.Count > 1) continue;
+            var options = new[] { _main, _second }.Where(i => _t.Designs.TryGetValue(i, out var d) && d.GridSize <= World.GridForTier(f.Tier)).ToList();
+            if (options.Count == 0) continue;
+            int pick = options[options.Count > 1 && _rng.Next(3) == 0 ? 1 : 0];
+            var s = _t.Designs[pick].Stats;
+            if (_t.CapUsed + s.Cap > _t.CapMax && f.Production.Count > 0) continue;
+            if (_t.Carbon < s.Carbon + (_t.CapMax - _t.CapUsed < 8 ? 80 : 0) || _t.Silicon < s.Silicon) continue;
+            Do(new() { Type = CommandType.Produce, Units = [f.Id], Arg = pick });
+            return;
+        }
+    }
+
+    // ---------------------------------------------------------------- hero
+
+    void HeroThink()
+    {
+        if (_t.HeroId == 0)
+        {
+            var (c, s) = _w.ResurrectCost(_t);
+            if (!_w.HeroQueued(_t) && _t.Carbon >= c && _t.Silicon >= s) Do(new() { Type = CommandType.Resurrect });
+            return;
+        }
+        var h = _w.Find(_t.HeroId)!;
+        // Give the hero one spare weapon early on.
+        if (_t.HeroDesign.Placements.Count == 1 && _t.Designs.ContainsKey(_main) && _t.Modules.Values.FirstOrDefault(o => o.State == ModuleState.Pool && o.Module.Def.Kind == ModuleKind.Weapon && !o.Module.Def.Lob) is { } gun)
+            Do(new() { Type = CommandType.EquipHero, Layout = [new(gun.Module.Uid, 1, 0, 0)] });
+
+        bool hurt = h.Hp < h.MaxHp * 0.4f;
+        if (hurt || h.Carried.Count >= 2 || (h.Carried.Count > 0 && NextChest(h) == null))
+        {
+            if (Vector2.Distance(h.Pos, _home) > 4.5f) { if (h.Order.Type != OrderType.Move || Vector2.Distance(h.Order.Pos, _home) > 6) Do(new() { Type = CommandType.Move, Units = [h.Id], X = _home.X + Math.Sign(_enemy.X - _home.X) * 3.2f, Y = _home.Y }); return; }
+            if (hurt || h.Hp < h.MaxHp * 0.85f) return;
+        }
+        else if (Vector2.Distance(h.Pos, _home) < 6 && h.Hp < h.MaxHp * 0.85f) return;
+
+        if (_w.Entities.Where(e => e.Kind == Kind.Item && _w.CanSee(_t.Index, e) && Vector2.Distance(e.Pos, h.Pos) < 12).MinBy(e => Vector2.Distance(e.Pos, h.Pos)) is { } item && h.TargetId == 0)
+        {
+            if (h.Order.Type != OrderType.Pickup) Do(new() { Type = CommandType.Pickup, Units = [h.Id], Target = item.Id });
+            return;
+        }
+        if (NextChest(h) is not { } spot)
+        {
+            if (h.Order.Type == OrderType.Idle) Do(new() { Type = CommandType.AttackMove, Units = [h.Id], X = _muster.X, Y = _muster.Y });
+            return;
+        }
+        var chest = _w.Entities.FirstOrDefault(e => e.Kind == Kind.Chest && e.Pos == spot.Pos);
+        bool seen = _t.Visible[_w.Map.IndexOf(spot.Pos)];
+        if (seen && chest == null) { _looted.Add(spot.Pos); return; }
+        if (chest != null && seen && !_w.ChestGuarded(chest)) { if (h.Order.Type != OrderType.OpenChest) Do(new() { Type = CommandType.OpenChest, Units = [h.Id], Target = chest.Id }); }
+        else if (h.Order.Type != OrderType.AttackMove || Vector2.Distance(h.Order.Pos, spot.Pos) > 2) Do(new() { Type = CommandType.AttackMove, Units = [h.Id], X = spot.Pos.X, Y = spot.Pos.Y });
+    }
+
+    MapSpot? NextChest(Entity h)
+    {
+        // Only units at home can escort; a wave under way does not count.
+        int army = Own(Kind.Unit).Where(e => !_attacking || !_strike.Contains(e.Id)).Sum(e => e.Cap);
+        return _w.Map.Spots.Where(s => s.Kind == "chest" && !_looted.Contains(s.Pos) && (s.Tier == 1 || army >= (s.Tier == 2 ? 24 : 60)))
+            .Where(s => Vector2.Distance(s.Pos, _home) < Vector2.Distance(s.Pos, _enemy) + (army > 40 ? 12 : 2))
+            .MinBy(s => Vector2.Distance(s.Pos, h.Pos) + Vector2.Distance(s.Pos, _home) * 0.6f + s.Tier * 6);
+    }
+
+    // ---------------------------------------------------------------- army
+
+    /// <summary>Notes enemy buildings and units in view, and forgets buildings that turn out to be gone.</summary>
+    void Remember()
+    {
+        foreach (var e in Enemies)
+        {
+            if (e.IsBuilding) _known[e.Id] = e.Pos;
+            if (e.Kind == Kind.Unit) _seen[(int)e.Body] += World.ValueOf(e) * 0.02f;
+            if (e.Kind == Kind.Turret) _seen[(int)BodyType.Structure] += World.ValueOf(e) * 0.01f;
+        }
+        for (int b = 0; b < 4; b++) _seen[b] *= 0.998f;
+        foreach (var id in _known.Where(k => _t.Visible[_w.Map.IndexOf(k.Value)] && _w.Find(k.Key) == null).Select(k => k.Key).ToList()) _known.Remove(id);
+    }
+
+    /// <summary>Known enemy buildings away from the main base, nearest first.</summary>
+    Vector2? Outlying() => _known.Values.Where(p => Vector2.Distance(p, _enemy) > 16).OrderBy(p => Vector2.Distance(p, _home)).Select(p => (Vector2?)p).FirstOrDefault();
+
+    void EndAttack(bool failed)
+    {
+        _attacking = false; _lastWaveTick = _w.Tick;
+        Ends.Add((_strikeAt, _w.Seconds, failed));
+        if (failed)
+        {
+            _fails++; _failCap = _launchCap; _failRoute = _launchRoute;
+            if (_raid == null) { _avoidBody = _t.Designs.GetValueOrDefault(_main)?.Body; _lastDesignTick = -99999; _poolSeen = -1; }
+        }
+        _raid = null; _route = [];
+    }
+
+    void Army()
+    {
+        Remember();
+        var army = Own(Kind.Unit).Where(e => e.Id != _scout).ToList();
+        if (_scout != 0 && (_w.Find(_scout) is not { } sc || sc.Order.Type == OrderType.Idle)) _scout = 0;
+        if (_attacking && !army.Any(e => _strike.Contains(e.Id))) EndAttack(true);
+        if (army.Count == 0) return;
+        UseAnchors(army);
+        // New units gather at home and join the next wave instead of trickling after the current one.
+        var reserve = army;
+        if (_attacking) { reserve = [.. army.Where(e => !_strike.Contains(e.Id))]; army = [.. army.Where(e => _strike.Contains(e.Id))]; }
+        int cap = army.Sum(e => e.Cap);
+        int[] ids = [.. army.Select(e => e.Id)];
+
+        var posts = Own(Kind.Depot).Where(d => Vector2.Distance(d.Pos, _home) > 14).Select(d => d.Pos).ToList();
+        var threat = Enemies.Where(e => e.Kind != Kind.Worker && (Vector2.Distance(e.Pos, _home) < 18 || posts.Any(p => Vector2.Distance(p, e.Pos) < 9))).MinBy(e => Vector2.Distance(e.Pos, _home));
+        if (_attacking) Send(reserve, threat?.Pos ?? _muster);
+        if (threat != null && !_attacking) { Send(army, threat.Pos); return; }
+
+        if (_attacking)
+        {
+            if (cap < _launchCap * 0.3f) { EndAttack(true); Do(new() { Type = CommandType.Move, Units = ids, X = _muster.X, Y = _muster.Y }); return; }
+            // Keep the wave together: leaders wait for the middle of the group.
+            var mid = army.Aggregate(Vector2.Zero, (s, e) => s + e.Pos) / army.Count;
+            _strikeAt = mid;
+            Vector2 goal;
+            if (_raid != null)
+            {
+                if (Outlying() is not { } next) { EndAttack(false); Send(army, _muster); return; } // nothing left out there: regroup
+                _raid = goal = next;
+            }
+            else goal = Enemies.Where(e => e.IsBuilding).MinBy(e => Vector2.Distance(e.Pos, mid) - (e.Kind == Kind.Base ? 4 : 0))?.Pos ?? _enemy;
+            while (_route.Count > 0 && Vector2.Distance(mid, _route[0]) < 5) _route.RemoveAt(0);
+            if (_route.Count > 0) goal = _route[0];
+            Send(army.Where(e => e.TargetId == 0 || e.Order.Type == OrderType.Idle).ToList(), goal);
+            return;
+        }
+
+        // Once an attack on the base has failed: first outlying buildings, then a larger army by another way with other units.
+        var prey = _fails > 0 ? Outlying() : null;
+        if (_fails > 0 && prey == null && _scout == 0 && _w.Tick - _lastWaveTick is > 300 and < 340 && army.OrderByDescending(e => e.Speed).FirstOrDefault() is { } runner)
+        {
+            _scout = runner.Id;
+            for (int i = 0; i < _enemyOutposts.Count; i++) Do(new() { Type = CommandType.Move, Units = [_scout], X = _enemyOutposts[i].X, Y = _enemyOutposts[i].Y, Queue = i > 0 });
+        }
+        float waited = (_w.Tick - _lastWaveTick) * World.Dt;
+        float bar = Math.Min(_firstWave + _wave * 8, Math.Min(110, _t.CapMax * 0.7f)) * Math.Clamp(1.5f - waited / 240f, 0.6f, 1f);
+        if (_fails > 0) bar = prey != null ? Math.Max(10, bar * 0.6f) : Math.Max(bar, Math.Min(_failCap * 1.5f, World.MaxCap * 0.8f) * Math.Clamp(1.3f - waited / 600f, 0.75f, 1f));
+        _need = (int)bar;
+        if (_w.Seconds >= _firstAttack && (cap >= _need || _t.CapUsed > World.MaxCap * 0.85f))
+        {
+            _attacking = true; _launchCap = cap; _strike = [.. ids]; _lastWaveTick = _w.Tick; _wave++;
+            _raid = prey;
+            _launchRoute = PlanRoute(prey ?? _enemy);
+            _route = [.. _launchRoute];
+            Attacks.Add((prey ?? _enemy, prey != null, _launchRoute.Count > 0 ? _launchRoute[_launchRoute.Count / 2] : null, cap));
+            Send(army, _route.Count > 0 ? _route[0] : prey ?? _enemy);
+            return;
+        }
+        // Between waves, escort the hero to better loot.
+        var hero = _w.Find(_t.HeroId);
+        if (hero != null && (hero.Order.Type is OrderType.AttackMove or OrderType.OpenChest) && NextChest(hero) is { Tier: > 1 } spot) Send(army, spot.Pos);
+        else Send(army, _muster);
+    }
+
+    /// <summary>Locks Siege Anchors while something is within their longer reach. Any new move order unlocks them.</summary>
+    void UseAnchors(List<Entity> army)
+    {
+        foreach (var e in army)
+            if (e.CanLock && !e.LockWanted && e.Mounts.Length > 0 && Enemies.Any(o => Vector2.Distance(o.Pos, e.Pos) < e.Mounts.Max(m => m.Range) * World.LockRange * 0.9f))
+                Do(new() { Type = CommandType.Lock, Units = [e.Id], Arg = 1 });
+    }
+
+    /// <summary>
+    /// Waypoints for a wave: the cheapest way to the goal, where ground in sight of uncleared camps costs extra, and so
+    /// does the route of the last failed attack. Units attack any guard they see, so passing one is a fight.
+    /// </summary>
+    List<Vector2> PlanRoute(Vector2 goal)
+    {
+        var map = _w.Map; int n = map.Size;
+        var cost = new float[n * n]; Array.Fill(cost, 1f);
+        void Add(Vector2 at, float r, float extra)
+        {
+            for (int y = Math.Max(0, (int)(at.Y - r)); y <= Math.Min(n - 1, (int)(at.Y + r)); y++)
+                for (int x = Math.Max(0, (int)(at.X - r)); x <= Math.Min(n - 1, (int)(at.X + r)); x++)
+                    if (Vector2.Distance(at, new(x + .5f, y + .5f)) < r) cost[map.Index(x, y)] += extra;
+        }
+        foreach (var s in map.Spots) if (s.Kind == "chest" && !_looted.Contains(s.Pos)) Add(s.Pos, 10.5f, s.Tier * s.Tier * 0.4f);
+        foreach (var p in _failRoute) if (Vector2.Distance(p, _home) > 18 && Vector2.Distance(p, goal) > 14) Add(p, 6, 0.8f);
+
+        int from = map.IndexOf(_muster), to = map.IndexOf(goal);
+        var dist = new float[n * n]; Array.Fill(dist, float.MaxValue);
+        var prev = new int[n * n];
+        var open = new PriorityQueue<int, (float, int)>();
+        int m = Mirror; // equal choices are broken the same way on both sides of the map
+        dist[from] = 0; prev[from] = -1; open.Enqueue(from, (0, from * m));
+        int end = from; float near = float.MaxValue;
+        while (open.TryDequeue(out int cur, out var pri))
+        {
+            if (pri.Item1 > dist[cur]) continue;
+            int cx = cur % n, cy = cur / n;
+            float left = Vector2.Distance(new(cx, cy), goal);
+            if (left < near) { near = left; end = cur; }
+            if (left < 3.5f) break; // beside the target building
+            for (int dy = -m; dy != 2 * m; dy += m)
+                for (int dx = -m; dx != 2 * m; dx += m)
+                {
+                    if ((dx, dy) == (0, 0) || !map.Inside(cx + dx, cy + dy) || !map.CanStep(cx, cy, cx + dx, cy + dy, BodyType.Walking)) continue;
+                    int i = map.Index(cx + dx, cy + dy);
+                    float d = dist[cur] + cost[i] * (dx != 0 && dy != 0 ? 1.414f : 1);
+                    if (d < dist[i]) { dist[i] = d; prev[i] = cur; open.Enqueue(i, (d, i * m)); }
+                }
+        }
+        var tiles = new List<Vector2>();
+        for (int i = end; i >= 0; i = prev[i]) tiles.Add(new(i % n + .5f, i / n + .5f));
+        tiles.Reverse();
+        return [.. tiles.Where((_, i) => i % 7 == 6 && i < tiles.Count - 7)];
+    }
+
+    void Send(List<Entity> who, Vector2 to)
+    {
+        int[] ids = [.. who.Where(e => e.TargetId == 0 && (e.Order.Type != OrderType.AttackMove || Vector2.Distance(e.Order.Pos, to) > 5) && Vector2.Distance(e.Pos, to) > 4).Select(e => e.Id)];
+        if (ids.Length > 0) Do(new() { Type = CommandType.AttackMove, Units = ids, X = to.X, Y = to.Y });
+    }
+}

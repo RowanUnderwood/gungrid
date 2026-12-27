@@ -1,0 +1,377 @@
+using System.Numerics;
+
+namespace GunGrid.Sim;
+
+public sealed partial class World
+{
+    /// <summary>A unit turns to a different side only if it gains at least this much damage.</summary>
+    public const float FacingThreshold = 1.25f;
+    const float FacingHorizon = 3f; // seconds of fire a turn is weighed against
+
+    static float Wrap(float a) { while (a > MathF.PI) a -= MathF.Tau; while (a < -MathF.PI) a += MathF.Tau; return a; }
+    static float AngleTo(Vector2 a, Vector2 b) => MathF.Atan2(b.Y - a.Y, b.X - a.X);
+    static float Turn(float from, float to, float max) => Wrap(from + Math.Clamp(Wrap(to - from), -max, max));
+    static float SlowFactor(Entity e, float now) => now < e.SlowUntil ? 1 - e.Slow : 1;
+
+    public const float LockSeconds = 1.5f, LockDamage = 1.5f, LockRange = 1.4f;
+
+    /// <summary>Siege Anchor. Extra range does not add sight: targets beyond it must be seen by something else on the team.</summary>
+    void StepLock(Entity e)
+    {
+        bool was = e.Locked;
+        e.LockProgress = Math.Clamp(e.LockProgress + (e.LockWanted ? Dt : -Dt) / LockSeconds, 0, 1);
+        if (e.Locked != was) e.Mounts = e.Locked ? e.LockedMounts : e.FreeMounts;
+    }
+
+    bool Hostile(int team, Entity e) => e.Alive && e.Team != team && e.Targetable;
+
+    void StepStatus(Entity e)
+    {
+        if (e.DotLeft > 0)
+        {
+            float d = Math.Min(e.DotLeft, e.DotRate * Dt);
+            e.DotLeft -= d;
+            e.Hp -= d;
+            if (!e.Alive) { Events.Add(new(EventType.Death, e.Pos, default, e.Id, e.Team)); return; }
+        }
+        if (e.MaxShield > 0 && Tick - e.LastHitTick > 4 * TicksPerSecond) e.Shield = Math.Min(e.MaxShield, e.Shield + e.MaxShield * 0.15f * Dt);
+        if (e.Kind == Kind.Hero && Tick - e.LastHitTick > 6 * TicksPerSecond) e.Hp = Math.Min(e.MaxHp, e.Hp + e.MaxHp * 0.02f * Dt);
+        if (e.Team == Neutral && e.Kind == Kind.Unit && Tick - e.LastHitTick > 10 * TicksPerSecond) e.Hp = Math.Min(e.MaxHp, e.Hp + e.MaxHp * 0.05f * Dt);
+
+        if (e.ReplicateSeconds > 0 && e.Team < Neutral && e.Design != null)
+        {
+            e.ReplicateTimer -= Dt;
+            if (e.ReplicateTimer <= 0)
+            {
+                e.ReplicateTimer = 1; // try again soon if it cannot be afforded
+                var t = Teams[e.Team]; var s = e.Design.Stats;
+                if (t.CapUsed + s.Cap <= t.CapMax && t.Carbon >= s.Carbon && t.Silicon >= s.Silicon && (e.Kind != Kind.Turret || TurretSpot(e) != null))
+                {
+                    t.Carbon -= s.Carbon; t.Silicon -= s.Silicon; t.CapUsed += s.Cap;
+                    e.ReplicateTimer = e.ReplicateSeconds;
+                    var c = e.Kind == Kind.Turret ? AddTurret(e.Team, e.Design, TurretSpot(e)!.Value, 0, copy: true) : SpawnUnit(e.Team, e.Design, FreeSpot(e.Pos, e.Radius, e.Body), e.Facing, copy: true);
+                    t.UnitsBuilt++;
+                    Events.Add(new(EventType.Produced, c.Pos, default, c.Id, c.Team, Parent: e.Id));
+                }
+            }
+        }
+    }
+
+    /// <summary>A free building site next to a replicating turret, or null.</summary>
+    Vector2? TurretSpot(Entity e)
+    {
+        foreach (var (dx, dy) in new[] { (3, 0), (0, 3), (-3, 0), (0, -3), (3, 3), (-3, 3), (3, -3), (-3, -3) })
+        {
+            var p = e.Pos + new Vector2(dx, dy);
+            if (Map.CanPlace((int)MathF.Round(p.X) - 1, (int)MathF.Round(p.Y) - 1, 2) && !Near(p, 1.2f).Any(n => n.Kind is Kind.Resource or Kind.Chest or Kind.Item)) return p;
+        }
+        return null;
+    }
+
+    static float EdgeDistance(Entity a, Entity b)
+    {
+        if (b.Footprint == 0) return Math.Max(0, Vector2.Distance(a.Pos, b.Pos) - b.Radius);
+        var d = Vector2.Max(Vector2.Abs(a.Pos - b.Pos) - new Vector2(b.Footprint / 2f), Vector2.Zero);
+        return d.Length();
+    }
+
+    static bool CanHurt(Entity e, Entity target)
+    {
+        foreach (var m in e.Mounts) if (ModuleDb.Multiplier(m.Def.DamageType, target.Body) > 0) return true;
+        return false;
+    }
+
+    void StepCombat(Entity e)
+    {
+        for (int i = 0; i < e.Cooldowns.Length; i++) e.Cooldowns[i] -= Dt * SlowFactor(e, Seconds);
+
+        if ((Tick + e.Id) % 6 == 0) Scan(e);
+        var target = Find(e.TargetId);
+        if (target != null && (!Hostile(e.Team, target) || !CanSee(e.Team, target))) { target = null; e.TargetId = 0; }
+
+        if (target != null)
+        {
+            bool free = e.Kind == Kind.Turret || e.Body != BodyType.Driving || Tick - e.LastMoveTick > 1;
+            if (free) AimAt(e, target);
+        }
+
+        // Each weapon picks its own target, so a surrounded unit fires in every direction it can.
+        for (int i = 0; i < e.Mounts.Length; i++)
+        {
+            if (e.Cooldowns[i] > 0) continue;
+            var m = e.Mounts[i];
+            Entity? shoot = null;
+            if (target != null && InArc(e, m, target)) shoot = target;
+            else foreach (int id in e.Nearby)
+                {
+                    var o = Find(id);
+                    if (o != null && Hostile(e.Team, o) && CanSee(e.Team, o) && InArc(e, m, o)) { shoot = o; break; }
+                }
+            if (shoot == null) continue;
+            Fire(e, m, shoot);
+            e.Cooldowns[i] = m.Cooldown;
+        }
+    }
+
+    void Scan(Entity e)
+    {
+        float reach = Math.Max(e.Sight, e.Mounts.Max(m => m.Range));
+        e.Nearby.Clear();
+        float bestScore = float.MaxValue;
+        int best = 0;
+        var list = new List<(float d, Entity o)>();
+        foreach (var o in Near(e.Pos, reach))
+        {
+            if (!Hostile(e.Team, o) || !CanSee(e.Team, o) || !CanHurt(e, o)) continue;
+            float d = EdgeDistance(e, o);
+            list.Add((d, o));
+            // Prefer close threats, then things that cannot shoot back.
+            float score = d + (o.Mounts.Length == 0 ? 6 : 0) + (o.Id == e.TargetId ? -1.5f : 0);
+            if (score < bestScore) { bestScore = score; best = o.Id; }
+        }
+        foreach (var (_, o) in list.OrderBy(t => t.d).ThenBy(t => t.o.Id).Take(10)) e.Nearby.Add(o.Id);
+
+        if (e.Order.Type == OrderType.Attack) { e.TargetId = e.Order.Target; return; }
+        // An idle unit that was shot from out of sight keeps chasing its attacker for a while.
+        if (best == 0 && e.Order.Type == OrderType.Idle && Find(e.TargetId) is { } prev && Hostile(e.Team, prev) && CanSee(e.Team, prev) && Vector2.Distance(e.Pos, prev.Pos) < 14) return;
+        if (e.Order.Type is OrderType.Idle or OrderType.AttackMove or OrderType.Hold || e.Kind == Kind.Turret) e.TargetId = best;
+        else e.TargetId = best != 0 && Find(best) is { } b && EdgeDistance(e, b) <= e.Mounts.Max(m => m.Range) ? best : 0;
+    }
+
+    bool InArc(Entity e, Mount m, Entity target)
+    {
+        float d = EdgeDistance(e, target);
+        if (d > m.Range || Vector2.Distance(e.Pos, target.Pos) < m.MinRange) return false;
+        if (ModuleDb.Multiplier(m.Def.DamageType, target.Body) <= 0) return false;
+        if (m.Omni) return true;
+        // Large or close targets fill more of the arc.
+        float dist = Math.Max(0.2f, Vector2.Distance(e.Pos, target.Pos));
+        float half = m.Arc * MathF.PI / 180 + MathF.Atan(target.Radius * 0.6f / dist);
+        return MathF.Abs(Wrap(AngleTo(e.Pos, target.Pos) - e.Facing - m.Dir * MathF.PI / 2)) <= half;
+    }
+
+    /// <summary>
+    /// Picks which side to point at the target. Turn time is charged against each candidate, and the unit keeps
+    /// its current side unless another is at least 25% better, so near-equal sides never cause spinning.
+    /// </summary>
+    public static int ChooseFacing(DesignStats stats, int current, float facing, float angleToTarget, float turnRate, BodyType target, float distance)
+    {
+        Span<float> value = stackalloc float[4];
+        bool any = false;
+        for (int pass = 0; pass < 2 && !any; pass++)
+            for (int d = 0; d < 4; d++)
+            {
+                float dps = 0;
+                foreach (var m in stats.Mounts)
+                    if (m.Dir == d && (pass == 1 || (distance <= m.Range && distance >= m.MinRange))) dps += m.Dps * ModuleDb.Multiplier(m.Def.DamageType, target);
+                float turn = MathF.Abs(Wrap(angleToTarget - d * MathF.PI / 2 - facing)) / Math.Max(0.1f, turnRate);
+                value[d] = dps * (1 - Math.Min(turn / FacingHorizon, 0.9f));
+                any |= dps > 0;
+            }
+        int best = 0;
+        for (int d = 1; d < 4; d++) if (value[d] > value[best]) best = d;
+        if (current >= 0 && value[current] > 0 && value[best] < value[current] * FacingThreshold) return current;
+        return best;
+    }
+
+    void AimAt(Entity e, Entity target)
+    {
+        float angle = AngleTo(e.Pos, target.Pos);
+        float rate = e.TurnRate * SlowFactor(e, Seconds);
+        if (e.Design != null) e.AimDir = ChooseFacing(e.Design.Stats, e.AimDir, e.Facing, angle, rate, target.Body, EdgeDistance(e, target));
+        e.Facing = Turn(e.Facing, angle - Math.Max(0, e.AimDir) * MathF.PI / 2, rate * Dt);
+    }
+
+    /// <summary>How close the unit wants to be: near enough for most of its best side's damage.</summary>
+    float PreferredRange(Entity e, Entity target)
+    {
+        // The longest range at which at least half of the best possible damage still lands.
+        Span<float> at = stackalloc float[e.Mounts.Length];
+        float most = 0, range = 1.5f;
+        for (int k = 0; k < at.Length; k++)
+        {
+            float r = e.Mounts[k].Range * 0.92f, dps = 0;
+            for (int d = 0; d < 4; d++)
+            {
+                float sum = 0;
+                foreach (var m in e.Mounts) if ((m.Dir == d || m.Omni) && m.Range >= r && m.MinRange <= r) sum += m.Dps * ModuleDb.Multiplier(m.Def.DamageType, target.Body);
+                dps = Math.Max(dps, sum);
+            }
+            at[k] = dps;
+            most = Math.Max(most, dps);
+        }
+        for (int k = 0; k < at.Length; k++) if (at[k] > 0 && at[k] >= most * 0.5f) range = Math.Max(range, e.Mounts[k].Range * 0.92f);
+        return range;
+    }
+
+    void Fire(Entity e, Mount m, Entity target)
+    {
+        float cos = MathF.Cos(e.Facing), sin = MathF.Sin(e.Facing);
+        // Grid right is (-sin, cos) and grid front is (cos, sin) in world space.
+        var muzzle = e.Pos + (new Vector2(-sin, cos) * m.OffX - new Vector2(cos, sin) * m.OffY) * Design.CellSize;
+        float dist = Vector2.Distance(muzzle, target.Pos);
+        var lead = target.Pos + target.Vel * Math.Min(1, dist / m.ProjSpeed) * 0.8f;
+        float baseAngle = AngleTo(muzzle, lead);
+        e.LastShotTick = Tick;
+        for (int s = 0; s < m.Shots; s++)
+        {
+            float fan = m.Shots > 1 ? (s - (m.Shots - 1) / 2f) * 7f : 0;
+            float a = baseAngle + (fan + _combat.Range(-m.Spread, m.Spread) * 0.5f) * MathF.PI / 180;
+            var dir = new Vector2(MathF.Cos(a), MathF.Sin(a));
+            bool crit = m.CritChance > 0 && _combat.NextFloat() < m.CritChance;
+            var p = new Projectile
+            {
+                Pos = muzzle, Prev = muzzle, Vel = dir * m.ProjSpeed, Team = e.Team, Source = e.Id, DesignId = e.Kind == Kind.Hero ? -1 : e.Design?.Id ?? 0, Type = m.Def.DamageType,
+                Damage = m.Damage * e.DamageMul * (crit ? Design.CritMultiplier : 1), Crit = crit, Splash = m.Def.Splash, Homing = m.Homing, Slow = m.Def.Slow, Dot = m.Dot * e.DamageMul,
+                Chain = m.Chain, Pierce = m.Pierce, IgnoreShield = m.IgnoreShield, Lob = m.Def.Lob,
+                FromHeight = e.Body == BodyType.Flying ? 9 : Map.HeightAt(e.Pos),
+                Life = (m.Range + 1.2f) / m.ProjSpeed,
+            };
+            if (p.Lob) { p.Goal = muzzle + dir * Vector2.Distance(muzzle, lead); p.Life = p.LobTotal = Math.Max(0.3f, Vector2.Distance(muzzle, p.Goal) / m.ProjSpeed); }
+            Projectiles.Add(p);
+        }
+        Events.Add(new(EventType.Shot, muzzle, target.Pos, e.Id, e.Team, m.Def.DamageType));
+    }
+
+    void StepProjectiles()
+    {
+        int keep = 0;
+        for (int i = 0; i < Projectiles.Count; i++)
+        {
+            var p = Projectiles[i];
+            if (MoveProjectile(p)) Projectiles[keep++] = p;
+        }
+        Projectiles.RemoveRange(keep, Projectiles.Count - keep);
+    }
+
+    bool MoveProjectile(Projectile p)
+    {
+        p.Prev = p.Pos;
+        p.Life -= Dt;
+        if (p.Lob)
+        {
+            if (p.Homing > 0 && p.Life > 0.05f && Closest(p, p.Goal, 3) is { } prey)
+            {
+                // A guided shell bends its landing point toward the nearest target.
+                var off = prey.Pos - p.Goal; float step = p.Homing * 1.2f * Dt;
+                p.Goal += off.Length() <= step ? off : Vector2.Normalize(off) * step;
+                p.Vel = (p.Goal - p.Pos) / p.Life;
+            }
+            p.Pos += p.Vel * Dt;
+            if (p.Life > 0) return true;
+            var struck = p.Chain > 0 ? Closest(p, p.Goal, p.Splash) : null;
+            Explode(p, p.Goal, null);
+            if (struck != null) ChainFrom(p, struck);
+            return false;
+        }
+        if (p.Homing > 0)
+        {
+            Entity? best = null; float bd = 36;
+            foreach (var o in Near(p.Pos, 5))
+            {
+                if (!Hostile(p.Team, o) || AlreadyHit(p, o.Id)) continue;
+                float d = Vector2.DistanceSquared(o.Pos, p.Pos);
+                if (d < bd) { bd = d; best = o; }
+            }
+            if (best != null)
+            {
+                float speed = p.Vel.Length(), a = Turn(MathF.Atan2(p.Vel.Y, p.Vel.X), AngleTo(p.Pos, best.Pos), p.Homing * Dt);
+                p.Vel = new Vector2(MathF.Cos(a), MathF.Sin(a)) * speed;
+            }
+        }
+        p.Pos += p.Vel * Dt;
+
+        // Swept test, so fast shots cannot pass through a target between ticks. Nearest hit first.
+        while (true)
+        {
+            Entity? hit = null; float first = float.MaxValue;
+            foreach (var o in Near((p.Pos + p.Prev) * 0.5f, Vector2.Distance(p.Pos, p.Prev) * 0.5f))
+            {
+                if (!Hostile(p.Team, o) || AlreadyHit(p, o.Id)) continue;
+                var seg = p.Pos - p.Prev;
+                float t = Math.Clamp(Vector2.Dot(o.Pos - p.Prev, seg) / Math.Max(1e-6f, seg.LengthSquared()), 0, 1);
+                if (Vector2.Distance(p.Prev + seg * t, o.Pos) <= o.Radius && t < first) { first = t; hit = o; }
+            }
+            if (hit == null) return p.Life > 0;
+            p.Hits[p.HitCount++ % p.Hits.Length] = hit.Id;
+            var at = Vector2.Lerp(p.Prev, p.Pos, first);
+            if (p.Splash > 0) Explode(p, at, hit);
+            else Strike(p, hit, p.Damage, at);
+            if (p.Chain > 0) ChainFrom(p, hit);
+            if (p.Pierce-- <= 0) return false;
+        }
+    }
+
+    Entity? Closest(Projectile p, Vector2 at, float r)
+    {
+        Entity? best = null; float bd = float.MaxValue;
+        foreach (var o in Near(at, r))
+        {
+            if (!Hostile(p.Team, o) || ModuleDb.Multiplier(p.Type, o.Body) <= 0) continue;
+            float d = Vector2.DistanceSquared(o.Pos, at);
+            if (d < bd) { bd = d; best = o; }
+        }
+        return best;
+    }
+
+    static bool AlreadyHit(Projectile p, int id)
+    {
+        for (int i = 0; i < Math.Min(p.HitCount, p.Hits.Length); i++) if (p.Hits[i] == id) return true;
+        return false;
+    }
+
+    void Explode(Projectile p, Vector2 at, Entity? direct)
+    {
+        Events.Add(new(EventType.Explosion, at, new(p.Splash, 0), 0, p.Team, p.Type));
+        foreach (var o in Near(at, p.Splash).ToList())
+        {
+            if (!Hostile(p.Team, o)) continue;
+            float fall = o == direct ? 1 : 1 - 0.5f * Math.Clamp((Vector2.Distance(o.Pos, at) - o.Radius) / p.Splash, 0, 1);
+            Strike(p, o, p.Damage * fall, o.Pos);
+        }
+    }
+
+    void ChainFrom(Projectile p, Entity from)
+    {
+        var done = new List<int> { from.Id };
+        var at = from.Pos;
+        for (int n = 0; n < p.Chain; n++)
+        {
+            Entity? next = null; float bd = float.MaxValue;
+            foreach (var o in Near(at, 3f))
+            {
+                if (!Hostile(p.Team, o) || done.Contains(o.Id)) continue;
+                float d = Vector2.DistanceSquared(o.Pos, at);
+                if (d < bd) { bd = d; next = o; }
+            }
+            if (next == null) return;
+            Events.Add(new(EventType.Chain, at, next.Pos, 0, p.Team, p.Type));
+            Strike(p, next, p.Damage * 0.5f, next.Pos);
+            done.Add(next.Id);
+            at = next.Pos;
+        }
+    }
+
+    void Strike(Projectile p, Entity o, float damage, Vector2 at)
+    {
+        if (!o.Alive) return;
+        float mul = ModuleDb.Multiplier(p.Type, o.Body);
+        if (mul <= 0) return;
+        if (o.Body != BodyType.Flying && Map.HeightAt(o.Pos) > p.FromHeight) mul *= 0.7f; // shooting uphill
+        if (!o.Done) mul *= 1.25f;
+        float d = damage * mul;
+        if (p.Team < Neutral) { Teams[p.Team].DamageDealt += d; if (!Options.Arena) TallyOf(p.Team, p.DesignId).Damage += d; }
+        o.HitByTeam = p.Team; o.HitByDesign = p.DesignId;
+        if (o.Shield > 0 && !p.IgnoreShield) { float s = Math.Min(o.Shield, d); o.Shield -= s; d -= s; }
+        o.Hp -= d;
+        o.LastHitTick = Tick;
+        if (p.Slow > 0) { o.Slow = p.Slow; o.SlowUntil = Seconds + 1.5f; }
+        if (p.Dot > 0) { o.DotLeft = Math.Max(o.DotLeft, p.Dot * mul); o.DotRate = o.DotLeft / 3; }
+        Events.Add(new(p.Crit ? EventType.Crit : EventType.Hit, at, default, o.Id, p.Team, p.Type));
+        if (!o.Alive) { Events.Add(new(EventType.Death, o.Pos, default, o.Id, o.Team)); return; }
+        // Guards and idle units answer fire from beyond their sight.
+        if (o.TargetId == 0 && o.Mounts.Length > 0 && o.Order.Type is OrderType.Idle && Find(p.Source) is { } src && Hostile(o.Team, src) && CanHurt(o, src))
+            foreach (var ally in Near(o.Pos, 5).ToList())
+                if (ally.Team == o.Team && (ally.Kind is Kind.Unit or Kind.Hero) && ally.TargetId == 0 && ally.Order.Type == OrderType.Idle) ally.TargetId = src.Id;
+    }
+}
