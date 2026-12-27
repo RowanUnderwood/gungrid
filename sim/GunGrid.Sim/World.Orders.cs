@@ -105,9 +105,9 @@ public sealed partial class World
         stop = 0.1f;
         if (e.Mounts.Length == 0 || !CanHurt(e, target)) { stop = target.Radius + e.Radius + 0.3f; return target.Pos; }
         float want = PreferredRange(e, target), d = EdgeDistance(e, target);
-        // Once in range, allow some slack before moving again.
+        // Once in range, allow some slack before moving again, but never so much that the shortest gun falls silent.
         bool wasStill = Tick - e.LastMoveTick > 2;
-        return d <= want + (wasStill ? 0.4f : 0) ? null : target.Pos;
+        return d <= want + (wasStill ? Math.Min(0.4f, want * 0.06f) : 0) ? null : target.Pos;
     }
 
     /// <summary>Moves toward the goal with momentum. Returns true on arrival, or when giving up in a crowd.</summary>

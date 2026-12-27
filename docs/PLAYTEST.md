@@ -24,7 +24,7 @@ Use by winners divided by use by losers, over 1,000 matches: Railgun 1.32, Chain
 - **One side earned 10% more.** Positions on whole numbers were rounded down when finding a path, which pointed the two mirrored sides at different tiles. A test now compares both sides.
 - Diagonal steps next to ramps were blocked on one side of the map only.
 - Two of the four river fords were closed by the map mirroring, so attacks had fewer routes than intended.
-- Range Extender worked on the gun, but units with mixed guns walked in to their shortest range. They now stay where most of their damage works.
+- Range Extender worked on the gun, but units with mixed guns walked in to their shortest range. That is now the rule on purpose: a unit closes in until every gun on its firing side reaches, unless it holds position.
 - Chain and Homing did nothing on Howitzer shells. Acid damage was overstated in the designer.
 
 ## Open

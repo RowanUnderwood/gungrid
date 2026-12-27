@@ -182,26 +182,30 @@ public sealed partial class World
         e.Facing = Turn(e.Facing, angle - Math.Max(0, e.AimDir) * MathF.PI / 2, rate * Dt);
     }
 
-    /// <summary>How close the unit wants to be: near enough for most of its best side's damage.</summary>
+    /// <summary>
+    /// How close to get: until every weapon on the firing side reaches. Weapons on other sides do not count. Where a minimum
+    /// range makes that impossible, the distance with the most damage wins.
+    /// </summary>
     float PreferredRange(Entity e, Entity target)
     {
-        // The longest range at which at least half of the best possible damage still lands.
-        Span<float> at = stackalloc float[e.Mounts.Length];
-        float most = 0, range = 1.5f;
-        for (int k = 0; k < at.Length; k++)
+        const float margin = 0.92f; // a little inside, so a small step back does not break off the fire
+        (float dps, float range) Side(int dir)
         {
-            float r = e.Mounts[k].Range * 0.92f, dps = 0;
-            for (int d = 0; d < 4; d++)
+            float best = 0, range = 1.5f;
+            foreach (var own in e.Mounts)
             {
-                float sum = 0;
-                foreach (var m in e.Mounts) if ((m.Dir == d || m.Omni) && m.Range >= r && m.MinRange <= r) sum += m.Dps * ModuleDb.Multiplier(m.Def.DamageType, target.Body);
-                dps = Math.Max(dps, sum);
+                if (own.Dir != dir && !own.Omni) continue;
+                float r = own.Range * margin, dps = 0;
+                foreach (var m in e.Mounts) if ((m.Dir == dir || m.Omni) && m.Range >= r && m.MinRange <= r) dps += m.Dps * ModuleDb.Multiplier(m.Def.DamageType, target.Body);
+                if (dps > best * 1.001f || (dps > best * 0.999f && r > range)) { best = dps; range = r; }
             }
-            at[k] = dps;
-            most = Math.Max(most, dps);
+            return (best, range);
         }
-        for (int k = 0; k < at.Length; k++) if (at[k] > 0 && at[k] >= most * 0.5f) range = Math.Max(range, e.Mounts[k].Range * 0.92f);
-        return range;
+        var pick = Side(0);
+        for (int d = 1; d < 4; d++) if (Side(d) is var s && s.dps > pick.dps) pick = s;
+        // Stay with the side in use unless another is clearly better, by the same 25% as when turning.
+        if (e.AimDir >= 0 && Side(e.AimDir) is var now && now.dps * 1.25f >= pick.dps) pick = now;
+        return pick.range;
     }
 
     void Fire(Entity e, Mount m, Entity target)

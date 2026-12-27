@@ -271,18 +271,35 @@ public class SecondPassTests
         Assert.True(Damage(Walker(gun, "pas_range"), distance) > 0);
     }
 
-    [Fact]
-    public void AnExtendedGunIsUsedAtItsRange()
+    static float StandOff(Design d, CommandType order, float from = 24)
     {
-        // Two long guns and a flamer: the unit should fight from where most of its damage works.
-        var d = Make.D(6, Make.At("body_walk", 2, 3), Make.At("con_i4", 1, 2), Make.At("wpn_ap", 1, 1), Make.At("wpn_ap", 2, 1), Make.At("wpn_cannon", 3, 1), Make.At("wpn_flame", 4, 1), Make.At("pas_range", 0, 2));
-        Assert.Null(d.Error);
         var w = New(1, arena: true);
-        var u = w.SpawnUnit(0, d, new Vector2(8, 14)); var foe = Dummy(w, 24, 14);
-        Do(w, CommandType.Attack, [u.Id], target: foe.Id);
-        Run(w, 12);
-        Assert.InRange(Vector2.Distance(u.Pos, foe.Pos), 6.5f, 8.5f);
-        Assert.True(foe.Hp < foe.MaxHp);
+        var u = w.SpawnUnit(0, d, new Vector2(8, 14)); var foe = Dummy(w, from, 14);
+        Do(w, order, [u.Id], from, 14, target: foe.Id);
+        Run(w, 14);
+        return Vector2.Distance(u.Pos, foe.Pos) - foe.Radius;
+    }
+
+    [Theory]
+    [InlineData(CommandType.Attack)] [InlineData(CommandType.AttackMove)]
+    public void UnitsCloseInUntilEveryGunOnTheFiringSideReaches(CommandType order)
+    {
+        // Two long guns and a flamer, all forward.
+        var mixed = Make.D(6, Make.At("body_walk", 2, 3), Make.At("con_i4", 1, 2), Make.At("wpn_ap", 1, 1), Make.At("wpn_ap", 2, 1), Make.At("wpn_cannon", 3, 1), Make.At("wpn_flame", 4, 1));
+        Assert.Null(mixed.Error);
+        Assert.InRange(StandOff(mixed, order), 1.5f, mixed.Stats.Mounts.Min(m => m.Range));
+        // A lone long gun keeps its distance, and so does one whose flamer points backwards.
+        Assert.InRange(StandOff(Make.D(4, Make.At("body_walk", 1, 1), Make.At("wpn_ap", 1, 0)), order), 6, 7.5f);
+        var rear = Make.D(4, Make.At("body_walk", 1, 1), Make.At("wpn_ap", 1, 0), Make.At("wpn_ap", 0, 1), Make.At("wpn_ap", 2, 1), Make.At("wpn_flame", 1, 2, 2));
+        Assert.Null(rear.Error);
+        Assert.InRange(StandOff(rear, order), 6, 7.5f);
+    }
+
+    [Fact]
+    public void HoldingUnitsDoNotCloseIn()
+    {
+        var d = Make.D(6, Make.At("body_walk", 2, 3), Make.At("con_i4", 1, 2), Make.At("wpn_ap", 1, 1), Make.At("wpn_flame", 4, 1));
+        Assert.InRange(StandOff(d, CommandType.Hold, 14), 5, 6.5f);
     }
 
     [Theory]
@@ -445,9 +462,13 @@ public class SecondPassTests
         Do(w, CommandType.Build, [Workers(w)[0].Id], 9, 35, "depot");
         var fort = Make.D(4, Make.At("body_walk", 1, 1), Make.At("wpn_ap", 1, 0), Make.At("wpn_ap", 2, 1, 1), Make.At("wpn_ap", 1, 2, 2), Make.At("wpn_ap", 0, 1, 3));
         for (int i = 0; i < 6; i++) { var g = w.SpawnUnit(0, fort, new Vector2(15 + i % 2 * 2, 54 + i * 2)); g.Hp = g.MaxHp = 1e6f; g.DamageMul = 4; Do(w, CommandType.Hold, [g.Id]); }
+        // An unarmed scout shows the AI the outpost: it may only raid what it has seen.
+        while (!w.Entities.Any(e => e.Kind == Kind.Depot && e.Done)) { bot.Step(); w.Step(); }
+        w.SpawnUnit(1, Make.D(4, Make.At("body_walk", 1, 1)), new Vector2(13, 37));
         while (w.Seconds < 1500 && w.Winner < 0) { bot.Step(); w.Step(); }
         Assert.True(bot.Attacks.Count >= 3, $"{bot.Attacks.Count} attacks");
-        Assert.Contains(bot.Attacks.Skip(1), a => a.raid);
+        Assert.False(bot.Attacks[0].raid);
+        Assert.True(bot.Attacks[1].raid, "the attack after the first failure goes for the outpost");
         var mains = bot.Attacks.Where(a => !a.raid).ToList();
         for (int i = 1; i < mains.Count; i++)
             Assert.True(mains[i].cap >= mains[i - 1].cap * 1.1f || Vector2.Distance(mains[i].via ?? default, mains[i - 1].via ?? default) > 6, $"attack {i} repeated the last one: {string.Join(" ", mains)}");
