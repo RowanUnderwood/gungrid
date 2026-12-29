@@ -99,6 +99,30 @@ public sealed class DesignerPanel(Main m)
         return true;
     }
 
+    public bool Holding => _held != null;
+    public void Rotate(int by) => _rot = (_rot + by + 4) % 4;
+
+    /// <summary>The designer's tools for the wheel.</summary>
+    public Wheel.Slice?[] Slices()
+    {
+        void Size(int g) { _grid = g; _draft.RemoveAll(p => p.Cells().Any(c => c.X >= g || c.Y >= g)); }
+        void Load0(int id) { m.Sfx.Play("click"); Load(id); }
+        Wheel.Slice? Grid(int g) => _editing == -1 ? null : new($"GRID {g}x{g}", g <= MaxGrid ? "Size of the grid" : $"Needs a tier {g / 2 - 1} factory", () => Size(g), g <= MaxGrid, _grid == g);
+        var tools = new Wheel.Slice?[]
+        {
+            new("SAVE", "Save. Units already built keep the old design.", Save, new Design(_grid, _draft).Valid, Colour: Pal.LGreen),
+            new("AUTO FILL", "Fill the grid with a good layout from the modules you have", Auto),
+            new("NEW DESIGN", "Start a new design", () => Load0(0), Colour: Pal.LCyan),
+            m.W.Options.Arena ? null : new("HERO", "Hero equipment", () => Load0(-1), Colour: Pal.Yellow),
+            _editing > 0 ? new("SCRAP", "Dismantle this design. Its modules return at once; units already built stay.", () => { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Discard(); Load(0); }, Colour: Pal.LRed) : null,
+            new("CLEAR", "Take every part off the grid", () => { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; _heldFrom = null; }, _draft.Count > 0),
+            _editing != 0 ? new("REVERT", "Drop the unsaved changes and go back to the saved version", () => { int id = _editing; Discard(); Load(id); }, Dirty) : null,
+            new("SLOW-MO", "The match runs at a quarter of its speed while you design", m.ToggleSlowMo, On: m.SlowMo),
+            Grid(4), null, Grid(6), null, Grid(8), null, null, null,
+        };
+        return [.. tools, .. m.My.Designs.Values.Take(8).Select(d => new Wheel.Slice(d.Name, "Change this design", () => Load0(d.Id), On: _editing == d.Id))];
+    }
+
     void Save()
     {
         PutBack();
@@ -153,9 +177,10 @@ public sealed class DesignerPanel(Main m)
         var over = new Cell((int)MathF.Floor((ui.Mouse.X - gx) / cs), (int)MathF.Floor((ui.Mouse.Y - gy) / cs));
         bool inGrid = over.X >= 0 && over.Y >= 0 && over.X < _grid && over.Y < _grid;
         int hover = DrawLayout(ui, d, gx, gy, area, _held == null);
+        for (int j = 0; j < _grid; j++) for (int i = 0; i < _grid; i++) ui.Spot(new(gx + i * cs, gy + j * cs, cs, cs));
         if (_held != null)
         {
-            if (ui.Wheel != 0) _rot = (_rot + (ui.Wheel > 0 ? 1 : 3)) % 4;
+            if (ui.Wheel != 0 && !m.Pad.Active) _rot = (_rot + (ui.Wheel > 0 ? 1 : 3)) % 4;
             if (ui.RightPressed) { _held = null; _heldFrom = null; ui.Consume(); }
             else
             {
@@ -218,8 +243,8 @@ public sealed class DesignerPanel(Main m)
         if (ui.Button(new(x, by + 17, 62, 15), "CLEAR", _draft.Count > 0)) { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; _heldFrom = null; }
         if (_editing > 0 && ui.Button(new(x + 64, by + 17, 62, 15), "SCRAP", tip: "Dismantle this design. Its modules return at once; units already built stay.", colour: Pal.LRed)) { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Discard(); Load(0); return; }
         if (_editing != 0 && ui.Button(new(x, by + 34, 62, 15), "REVERT", Dirty, tip: "Drop the unsaved changes and go back to the saved version")) { int id = _editing; Discard(); Load(id); return; }
-        ui.Text(x, by + 54, m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)", m.SlowMo ? Pal.LGreen : Pal.Dark);
-        ui.Text(x, by + 64, "R/wheel: rotate", Pal.Dark);
+        ui.Text(x, by + 54, ui.Plain(m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)"), m.SlowMo ? Pal.LGreen : Pal.Dark);
+        ui.Text(x, by + 64, m.Pad.Active ? $"{m.Pad.Name(Btn.LB)}/{m.Pad.Name(Btn.RB)}: rotate" : "R/wheel: rotate", Pal.Dark);
     }
 
     // ---------------------------------------------------------------- shared with the plan viewer
@@ -302,7 +327,7 @@ public sealed class DesignerPanel(Main m)
         for (int i = 0; i < 5; i++) if (ui.Button(new(x + i * 34, y - 1, 32, 13), names[i], on: _filter == i - 1)) { _filter = i - 1; _scroll = 0; }
         var list = Available().Where(p => _filter < 0 || (int)p.Def.Kind == _filter).ToList();
         float s = 38; int per = Math.Max(1, (int)((right - x) / s)), rows = (int)((bottom - y - 28) / s);
-        if (_held == null && ui.Mouse.X > x) _scroll += ui.Wheel;
+        if ((_held == null || m.Pad.Active) && (ui.Mouse.X > x || m.Pad.Active)) _scroll += ui.Wheel;
         _scroll = Math.Clamp(_scroll, 0, Math.Max(0, (list.Count + per - 1) / per - rows));
         for (int i = 0; i < rows * per; i++)
         {

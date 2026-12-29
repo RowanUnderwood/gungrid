@@ -26,6 +26,14 @@ public sealed partial class Ui : Control
     readonly List<(Vector2 pos, string text)> _tip = [];
     public Action<Ui>? Paint;
     public Action? Clicked;
+    /// <summary>Drawn last, over everything.</summary>
+    public Action<Ui>? Top;
+    /// <summary>Rewrites tips for the input in use.</summary>
+    public Func<string, string>? Reword;
+    public string Plain(string s) => Reword?.Invoke(s) ?? s;
+    List<Rect2> _spots = [], _spotsNext = [];
+    /// <summary>The pointer was on a button in the last frame.</summary>
+    public bool OverButton => _spots.Any(Over);
 
     public override void _Ready()
     {
@@ -60,9 +68,11 @@ public sealed partial class Ui : Control
     public override void _Draw()
     {
         _hoverNext = false;
-        _tip.Clear();
+        _tip.Clear(); _spotsNext.Clear();
         Paint?.Invoke(this);
+        (_spots, _spotsNext) = (_spotsNext, _spots);
         foreach (var (p, t) in _tip) DrawTip(p, t);
+        Top?.Invoke(this);
         Hovering = _hoverNext;
         Pressed = RightPressed = false;
         Wheel = 0;
@@ -99,6 +109,40 @@ public sealed partial class Ui : Control
         DrawRect(new(r.Position, new(1, r.Size.Y)), c); DrawRect(new(r.End.X - 1, r.Position.Y, 1, r.Size.Y), c);
     }
 
+    /// <summary>A place the D-pad can step to. Buttons are such places on their own.</summary>
+    public void Spot(Rect2 r) => _spotsNext.Add(r);
+
+    /// <summary>The middle of the nearest button in this direction, or null.</summary>
+    public Vector2? Next(Vector2 dir)
+    {
+        var from = Mouse; int here = _spots.FindLastIndex(Over);
+        if (here >= 0) from = _spots[here].GetCenter();
+        Vector2? best = null; float score = float.MaxValue;
+        for (int i = 0; i < _spots.Count; i++)
+        {
+            if (i == here) continue;
+            var to = _spots[i].GetCenter() - from;
+            float along = to.Dot(dir), aside = MathF.Abs(to.Dot(new Vector2(-dir.Y, dir.X)));
+            if (along < 3 || aside > along * 4 + 30) continue;
+            // Wide buttons are reached from anywhere above or below them.
+            float half = (dir.X == 0 ? _spots[i].Size.X : _spots[i].Size.Y) / 2;
+            float s = along + Math.Max(0, aside - half) * 3 + aside * 0.1f;
+            if (s < score) { score = s; best = _spots[i].GetCenter(); }
+        }
+        return best;
+    }
+
+    public void Pointer()
+    {
+        var p = Mouse;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var c = pass == 0 ? Pal.Black : Pal.White; int g = pass == 0 ? 1 : 0;
+            Fill(new(p.X - 7 - g, p.Y - g, 5 + 2 * g, 1 + 2 * g), c); Fill(new(p.X + 3 - g, p.Y - g, 5 + 2 * g, 1 + 2 * g), c);
+            Fill(new(p.X - g, p.Y - 7 - g, 1 + 2 * g, 5 + 2 * g), c); Fill(new(p.X - g, p.Y + 3 - g, 1 + 2 * g, 5 + 2 * g), c);
+        }
+    }
+
     public bool Over(Rect2 r) => r.HasPoint(Mouse);
 
     public void Panel(Rect2 r, Color? edge = null)
@@ -106,12 +150,14 @@ public sealed partial class Ui : Control
         Fill(r, Pal.Black);
         Box(r, edge ?? Pal.Dark);
         if (Over(r)) _hoverNext = true;
+        _spotsNext.RemoveAll(s => r.HasPoint(s.GetCenter())); // covered now
     }
 
     public bool Button(Rect2 r, string label, bool enabled = true, bool on = false, string? tip = null, Color? colour = null)
     {
         bool over = Over(r);
         if (over) _hoverNext = true;
+        Spot(r);
         var c = !enabled ? Pal.Dark : colour ?? Pal.White;
         Fill(r, on ? Pal.Blue : over && enabled ? Pal.Dark : Pal.Black);
         Box(r, on ? Pal.LCyan : over && enabled ? Pal.White : Pal.Dark);
@@ -123,7 +169,7 @@ public sealed partial class Ui : Control
         return enabled;
     }
 
-    public void Tip(string text) => _tip.Add((Mouse, text));
+    public void Tip(string text) => _tip.Add((Mouse, Plain(text)));
 
     void DrawTip(Vector2 p, string t)
     {

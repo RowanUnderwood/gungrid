@@ -14,6 +14,7 @@ public sealed class PlansPanel(Main m)
     /// <summary>Starts with the opponent: those are the plans to learn from.</summary>
     public void Open() { IsOpen = true; m.ShopOpen = false; Show(1 - m.Me); }
     public void Close() => IsOpen = false;
+    public void Flip() => Show(1 - Side);
     void Show(int side) { Side = side; _pick = _scroll = 0; }
 
     List<Plan> List() => [.. m.W.Teams[Side].Plans.Where(p => p.Tally.Built > 0).OrderByDescending(p => p.Tally.Damage)];

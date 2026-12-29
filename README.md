@@ -7,6 +7,27 @@ Run `build/windows-x64/GunGrid.exe`, or `build/linux-x64/GunGrid.x86_64` on Linu
 
 Every skirmish writes a log to `playtests/`. The `.md` file is a short summary to read or hand to an assistant; the `.jsonl` file can be replayed (see `docs/PLAYTEST.md`).
 
+### Controller
+Xbox, PS5 and Steam Deck controls work, with matching button pictures. PS5 and Deck buttons sit in the same places as the Xbox ones named here.
+
+| Button | In a match | In the designer |
+|---|---|---|
+| Left stick, right stick | Pointer; scroll (with LT: zoom) | Pointer; scroll the parts |
+| A | Select. Twice: same type. Hold and move: box | Pick up, place |
+| X | Move, attack, gather, open, rally | Remove a part |
+| Y | Attack-move | Save |
+| B | Back, deselect | Drop, close |
+| LB, RB | All fighters, those on screen. Twice: go there | Turn a part |
+| RT (hold) | Command wheel for the selection; menu wheel without one | Tool wheel |
+| LT (hold) | Add to the selection, queue orders, place several | |
+| LT + RT | Group wheel | |
+| D-pad | Hero, idle worker, base and factories, last attack | Step between buttons, also in every menu |
+| View, Menu | Designer, pause. LT + View: shop | Close |
+
+On a wheel: point with a stick and let go of RT, or press A to do it and stay. New units and the hero join group 1, the main army; they leave it when put into another group.
+
+**Steam Deck controls need Steam.** Started from the desktop, Steam turns them into a mouse and keys. Add `GunGrid.x86_64` in Steam under *Games > Add a Non-Steam Game*, start it from there, and choose the *Gamepad with Mouse Trackpad* layout if you want the touchpad as a pointer.
+
 ## Build
 Everything stays inside this folder (see `CLAUDE.md`). `.tools/` holds the Godot 4.8 .NET editor for your system (`tools/env.sh` finds it and sets `$GODOT`), its export templates and the .NET 10 SDK; it is not in git.
 
@@ -29,5 +50,6 @@ dotnet run -c Release --project sim/GunGrid.Headless -- replay playtests/FILE.js
 python tools/playtest/client.py 1                                                   # scripted player over the bridge
 python tools/shots.py name --scene=game --seconds=120 --autoplay                    # screenshot + palette check
 "$GODOT" --path game -- --scene=ui                                                  # interface test
+"$GODOT" --path game -- --scene=pad                                                 # its controller part only
 ```
-`--scene=stress` runs 200 units with over 2,000 projectiles and prints frame times. `tools/shots.py` needs Pillow.
+`--scene=stress` runs 200 units with over 2,000 projectiles and prints frame times. `tools/shots.py` needs Pillow. `--pad=xbox|ps5|deck` with `--at=X,Y` or `--wheel=commands|general|groups|designer --pick=0..7` shows the controller interface. Button pictures: Kenney's Input Prompts Pixel 16x (CC0), made with `tools/glyphs.py`.

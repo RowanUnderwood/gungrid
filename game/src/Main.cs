@@ -16,6 +16,7 @@ public sealed partial class Main : Node3D
     public Hud Hud = null!;
     public DesignerPanel Designer = null!;
     public PlansPanel Plans = null!;
+    public Pad Pad = null!;
     readonly List<Bot> _bots = [];
     double _acc;
     public bool Playing, Paused, SlowMo = true, ShopOpen, HelpOpen, EdgeScroll = true;
@@ -39,8 +40,9 @@ public sealed partial class Main : Node3D
         if (_args.TryGetValue("bridge", out var port)) { new Bridge(int.TryParse(port, out int p) && p > 1 ? p : 7777).Run(); GetTree().Quit(); return; }
 
         Sfx = new Sfx(); AddChild(Sfx);
+        Pad = new Pad(this);
         var layer = new CanvasLayer(); AddChild(layer);
-        Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click") }; layer.AddChild(Ui);
+        Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click"), Reword = Reword, Top = u => { Pad.Hints(u); if (Pad.Drives && !Pad.Wheel.IsOpen) u.Pointer(); } }; layer.AddChild(Ui);
         Hud = new Hud(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
         GetWindow().MinSize = new(640, 360);
         Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
@@ -53,7 +55,8 @@ public sealed partial class Main : Node3D
     public static readonly (string name, float boost, string tip)[] Levels =
         [("NORMAL", 1, "Both sides deal the same damage"), ("EASY", 1.25f, "Your side deals 25% more damage"), ("VERY EASY", 1.5f, "Your side deals 50% more damage")];
     public int Difficulty;
-    sealed record Settings(int Difficulty = 0, bool EdgeScroll = true, bool SlowMo = true, bool Muted = false);
+    sealed record Settings(int Difficulty = 0, bool EdgeScroll = true, bool SlowMo = true, bool Muted = false,
+        int PadStyle = 0, float PadSpeed = 1, bool PadSlowWheel = true, bool PadRumble = true);
 
     /// <summary>Beside the match logs' folder, for the same reason.</summary>
     static string SettingsFile => Path.Combine(Path.GetDirectoryName(LogFolder())!, "gungrid-settings.json");
@@ -64,6 +67,7 @@ public sealed partial class Main : Node3D
         {
             if (!File.Exists(SettingsFile) || System.Text.Json.JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile)) is not { } s) return;
             (Difficulty, EdgeScroll, SlowMo, Sfx.Muted) = (Math.Clamp(s.Difficulty, 0, Levels.Length - 1), s.EdgeScroll, s.SlowMo, s.Muted);
+            (Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble) = (Math.Clamp(s.PadStyle, 0, 3), Math.Clamp(s.PadSpeed, 0.5f, 2), s.PadSlowWheel, s.PadRumble);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { GD.Print("Settings not read: " + e.Message); }
     }
@@ -71,7 +75,7 @@ public sealed partial class Main : Node3D
     void SaveSettings()
     {
         if (_args.ContainsKey("scene")) return; // tests must not change the player's settings
-        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted))); }
+        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted, Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { GD.Print("Settings not saved: " + e.Message); }
     }
 
@@ -109,7 +113,7 @@ public sealed partial class Main : Node3D
         if (!arena) _bots.Add(new Bot(W, 1, Seed));
         else GiveArenaModules();
         Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
-        Designer.Reset(); Plans.Close(); Hud.Reset();
+        Designer.Reset(); Plans.Close(); Hud.Reset(); LastAlert = null; _alertTick = -1000;
         if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + new NVec(3, -3);
         _heroGroup = 1;
         if (My.HeroId != 0) { Group(1).Add(My.HeroId); Select([My.HeroId]); }
@@ -132,7 +136,8 @@ public sealed partial class Main : Node3D
     public override void _Process(double delta)
     {
         float dt = (float)Math.Min(delta, 0.1);
-        if (!Playing || View == null) { HoldMouse(); return; }
+        Pad.Process(dt);
+        if (!Playing || View == null) { HoldMouse(); StepScript(); return; }
         HoldMouse();
         Scroll(dt);
         if (_log != null)
@@ -142,7 +147,7 @@ public sealed partial class Main : Node3D
         }
         _wasDesigning = Designer.IsOpen;
         if (!Paused) _giveUp = false;
-        bool slow = SlowMo && Designer.IsOpen;
+        bool slow = SlowMo && Designer.IsOpen || Pad.SlowWheel && Pad.Wheel.IsOpen;
         // A paused arena still processes orders, so designs can be built and placed.
         if (!Paused)
         {
@@ -157,7 +162,7 @@ public sealed partial class Main : Node3D
         Markers();
         View.EndFrame();
         TestTick(delta);
-        if (_script != null && ++_scriptWait > 4) { _scriptWait = 0; if (!_script.MoveNext()) _script = null; }
+        StepScript();
     }
 
     void Advance()
@@ -183,6 +188,7 @@ public sealed partial class Main : Node3D
             }
             // A copy joins every control group its original is in.
             if (e.Type == EventType.Produced && e.Parent != 0 && e.Team == Me) foreach (var g in Groups.Values) if (g.Contains(e.Parent)) g.Add(e.Id);
+            if (e.Type is EventType.Hit or EventType.Crit && e.Team != Me && W.Find(e.Id) is { } hurt && hurt.Team == Me) Alert(hurt);
             if (!View.EventVisible(e.A)) continue;
             float far = NVec.Distance(e.A, View.Focus), vol = -Math.Max(0, far - 10) * 0.9f;
             if (vol < -30) continue;
@@ -193,8 +199,22 @@ public sealed partial class Main : Node3D
             };
             if (s != null) Sfx.Play(s, vol);
         }
-        if (before < 0 && W.Winner >= 0) { Designer.Close(); ShopOpen = false; Cursor = Mode.None; }
+        if (before < 0 && W.Winner >= 0) { Pad.Wheel.Close(); Designer.Close(); ShopOpen = false; Cursor = Mode.None; }
         if (before < 0 && W.Winner >= 0) Sfx.Play(W.Winner == Me ? "win" : "lose");
+    }
+
+    /// <summary>Where the player was last attacked out of view.</summary>
+    public NVec? LastAlert; int _alertTick, _alertSeen;
+    void Alert(Entity e)
+    {
+        if (_alertSeen == W.Tick) return; // one look per tick is enough in a large battle
+        _alertSeen = W.Tick;
+        if (new Rect2(Vector2.Zero, Ui.Size).HasPoint(View!.ScreenOf(e))) return;
+        LastAlert = e.Pos;
+        if (!Pad.Active || W.Tick - _alertTick < 10 * World.TicksPerSecond) return;
+        _alertTick = W.Tick;
+        Hud.Say((e.IsBuilding ? "Base under attack" : "Units under attack") + $" ({Pad.Name(Btn.Pad)} right: go there)");
+        Pad.Shake(0.3f, 0.2f, 0.25f);
     }
 
     readonly Dictionary<int, int> _idleSince = [];
@@ -237,10 +257,37 @@ public sealed partial class Main : Node3D
     /// </summary>
     bool Holding => EdgeScroll && Playing && !Paused && !Designer.IsOpen && W.Winner < 0 && (_args.ContainsKey("scene") ? _edgeTest : GetWindow().HasFocus());
     bool _edgeTest;
+
+    // ---- for the controller
+    public bool Testing => _args.ContainsKey("scene");
+    public bool HasFocus => Testing || GetWindow().HasFocus();
+    /// <summary>A match is on and no screen covers it.</summary>
+    public bool InWorld => Playing && View != null && !Designer.IsOpen && !Plans.IsOpen && W.Winner < 0 && (!Paused || W.Options.Arena && !_pauseShown);
+    bool _pauseShown;
+    public void DropBox() => _drag = null;
+    public void ToggleShop() { if (!W.Options.Arena) ShopOpen = !ShopOpen; }
+    public void ToggleSlowMo() { SlowMo = !SlowMo; SaveSettings(); Hud.Say(SlowMo ? "Slow-mo in designer: on" : "Slow-mo in designer: off"); }
+
+    /// <summary>One step back out of whatever is open; with nothing open, drops the selection.</summary>
+    public void Back()
+    {
+        if (!Playing) { _settingsOpen = HelpOpen = false; return; }
+        if (Plans.IsOpen) Plans.Close();
+        else if (Designer.IsOpen) Designer.OnKey(Key.Escape);
+        else if (Cursor != Mode.None) Cursor = Mode.None;
+        else if (HelpOpen) HelpOpen = false;
+        else if (Paused) Paused = false;
+        else if (ShopOpen) ShopOpen = false;
+        else Sel.Clear();
+    }
+
+    static readonly System.Text.RegularExpressions.Regex KeyHints = new(@"^\[\w+\] |,? ?\((G|B|T|Esc|F4|Enter|G or Esc)\)| \(F4\)", System.Text.RegularExpressions.RegexOptions.Compiled);
+    /// <summary>Takes keyboard keys out of a text while a controller is in use.</summary>
+    string Reword(string s) => Pad.Active ? KeyHints.Replace(s, "") : s;
     void HoldMouse()
     {
         if (_args.ContainsKey("scene")) return; // tests must not catch the real pointer
-        var want = Holding ? Input.MouseModeEnum.Confined : Input.MouseModeEnum.Visible;
+        var want = Pad.Drives ? Holding ? Input.MouseModeEnum.ConfinedHidden : Input.MouseModeEnum.Hidden : Holding ? Input.MouseModeEnum.Confined : Input.MouseModeEnum.Visible;
         if (Input.MouseMode != want) Input.MouseMode = want;
     }
 
@@ -252,7 +299,7 @@ public sealed partial class Main : Node3D
             if (Input.IsKeyPressed(Key.Left)) v.X--; if (Input.IsKeyPressed(Key.Right)) v.X++;
             if (Input.IsKeyPressed(Key.Up)) v.Y--; if (Input.IsKeyPressed(Key.Down)) v.Y++;
             var size = Ui.Size;
-            if (Holding && _drag == null && !_miniDrag)
+            if (Holding && _drag == null && !_miniDrag && !Pad.Drives)
             {
                 float z = Ui.Hovering ? 2 : EdgeZone; // narrower over panels, so their buttons can be reached
                 if (Ui.Mouse.X < z) v.X--; if (Ui.Mouse.X >= size.X - z) v.X++;
@@ -309,6 +356,8 @@ public sealed partial class Main : Node3D
     public override void _Input(InputEvent ev)
     {
         if (Ui == null) return;
+        if (ev is InputEventJoypadButton or InputEventJoypadMotion) { Pad.Feed(ev); return; }
+        if (!Pad.Feeding && Pad.Other(ev)) return;
         Ui.Feed(ev);
         if (!Playing || View == null) { if (ev is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F11 }) Borderless(); return; }
         if (ev is InputEventKey { Pressed: true, Echo: false } k) { OnKey(k); return; }
@@ -479,7 +528,7 @@ public sealed partial class Main : Node3D
             case Key.P: Paused = !Paused; return;
             case Key.G: if (W.Winner < 0) Designer.Open(); return;
             case Key.B: ShopOpen = !ShopOpen; return;
-            case Key.T: SlowMo = !SlowMo; SaveSettings(); Hud.Say(SlowMo ? "Slow-mo in designer: on" : "Slow-mo in designer: off"); return;
+            case Key.T: ToggleSlowMo(); return;
             case Key.M: Sfx.Muted = !Sfx.Muted; SaveSettings(); return;
             case Key.F1: case Key.Space: if (My.HeroId != 0) { Select([My.HeroId]); if (key == Key.Space || k.ShiftPressed) Centre(Selected); } return;
             case Key.F2: Select(W.Entities.Where(e => e.Team == Me && e.Kind == Kind.Unit).Select(e => e.Id)); return;
@@ -491,7 +540,7 @@ public sealed partial class Main : Node3D
     }
 
     /// <summary>Steam sets the variable for games it starts; the board name (LCD and OLED model) covers a start from the desktop.</summary>
-    static bool OnSteamDeck()
+    public static bool OnSteamDeck()
     {
         if (!OperatingSystem.IsLinux()) return false;
         if (System.Environment.GetEnvironmentVariable("SteamDeck") == "1") return true;
@@ -505,7 +554,7 @@ public sealed partial class Main : Node3D
         DisplayServer.WindowSetMode(full ? DisplayServer.WindowMode.Windowed : DisplayServer.WindowMode.Fullscreen);
     }
 
-    void Centre(IEnumerable<Entity> es)
+    public void Centre(IEnumerable<Entity> es)
     {
         var l = es.ToList();
         if (l.Count > 0) View!.Focus = l.Aggregate(NVec.Zero, (s, e) => s + e.Pos) / l.Count;
@@ -521,7 +570,8 @@ public sealed partial class Main : Node3D
         Designer.Draw(ui);
         if (Plans.IsOpen) Plans.Draw(ui);
         else if (W.Winner >= 0) EndScreen(ui);
-        else if (Paused && !Designer.IsOpen) PauseScreen(ui);
+        else if (_pauseShown = Paused && !Designer.IsOpen) PauseScreen(ui);
+        Pad.Wheel.Draw(ui);
     }
 
     static readonly string Help =
@@ -541,6 +591,25 @@ public sealed partial class Main : Node3D
         "4. Upgrade the factory (V) for bigger grids and faster work.\n" +
         "5. Four workers fit on a node. Build depots at new ones.";
 
+    /// <summary>The same for a controller, with its own names for the buttons.</summary>
+    string PadHelp()
+    {
+        string N(Btn b) => Pad.Name(b);
+        string Row(string a, string b, string c, string d) => $"{a,-12}{b,-21}{c,-14}{d}\n";
+        return "GOAL  Destroy the enemy base.\n\n" +
+            Row(N(Btn.A), "select, twice: type", "Left st.", "pointer") +
+            Row("Hold " + N(Btn.A), "select with a box", "Right st.", "scroll") +
+            Row(N(Btn.X), "move, attack, use", N(Btn.LT) + " + stick", "zoom") +
+            Row(N(Btn.Y), "attack-move", "D-pad up", "hero") +
+            Row(N(Btn.B), "back, deselect", "down", "idle workers") +
+            Row(N(Btn.LB) + ", " + N(Btn.RB), "all, visible army", "left", "base, factories") +
+            Row(N(Btn.RT), "command wheel", "right", "last attack") +
+            Row(N(Btn.LT), "add, queue, several", N(Btn.View), "designer") +
+            Row($"{N(Btn.LT)} + {N(Btn.RT)}", "group wheel", $"{N(Btn.LT)} + {N(Btn.View)}", "shop") + "\n" +
+            Help[Help.IndexOf("1. Workers", StringComparison.Ordinal)..].Replace(" (W)", "").Replace("Press G and design", "Design").Replace(" (V)", "");
+    }
+    string HelpText => Pad.Active ? PadHelp() : Help;
+
     bool _settingsOpen, _giveUp;
 
     void Menu(Ui ui)
@@ -551,7 +620,7 @@ public sealed partial class Main : Node3D
         ui.Text(cx - 28 * 3, y + 38, "Build it. Break it. Loot it.", Pal.Yellow);
         if (_settingsOpen)
         {
-            ui.Panel(new(cx - 130, 114, 260, 150)); ui.Text(cx - 118, 122, "DIFFICULTY, from the next match on", Pal.Grey);
+            ui.Panel(new(cx - 130, 114, 260, 210)); ui.Text(cx - 118, 122, "DIFFICULTY, from the next match on", Pal.Grey);
             for (int i = 0; i < Levels.Length; i++)
                 if (ui.Button(new(cx - 119 + i * 80, 134, 78, 18), Levels[i].name, on: Difficulty == i, tip: Levels[i].tip)) { Difficulty = i; SaveSettings(); }
             ui.Text(cx - 118, 157, Levels[Difficulty].tip, Pal.LGreen);
@@ -559,12 +628,18 @@ public sealed partial class Main : Node3D
             if (Switch(176, "SCROLL AT SCREEN EDGE", EdgeScroll, "Also keeps the pointer inside the window while you play")) { EdgeScroll = !EdgeScroll; SaveSettings(); }
             if (Switch(194, "SLOW-MO IN DESIGNER", SlowMo, "The match runs at a quarter of its speed while you design (T)")) { SlowMo = !SlowMo; SaveSettings(); }
             if (Switch(212, "SOUND", !Sfx.Muted, "Also with M during a match")) { Sfx.Muted = !Sfx.Muted; SaveSettings(); }
-            if (ui.Button(new(cx - 40, 238, 80, 18), "BACK")) _settingsOpen = false;
+            ui.Text(cx - 118, 231, "CONTROLLER", Pal.Grey);
+            string[] styles = ["AUTO", "XBOX", "PS5", "STEAM DECK"];
+            if (ui.Button(new(cx - 119, 241, 118, 15), $"SHOW: {styles[Pad.Style]}", tip: "Whose buttons to show. Auto follows the controller in use.")) { Pad.Style = (Pad.Style + 1) % styles.Length; SaveSettings(); }
+            if (ui.Button(new(cx + 1, 241, 118, 15), $"POINTER: {Pad.Speed * 100:0}%", tip: "How fast the stick moves the pointer")) { Pad.Speed = Pad.Speed >= 1.99f ? 0.5f : Pad.Speed + 0.25f; SaveSettings(); }
+            if (Switch(259, "SLOW-MO IN WHEELS", Pad.SlowWheel, "The match runs at a quarter of its speed while a command wheel is open")) { Pad.SlowWheel = !Pad.SlowWheel; SaveSettings(); }
+            if (Switch(277, "RUMBLE", Pad.Rumble, "A short buzz when you are attacked out of view")) { Pad.Rumble = !Pad.Rumble; SaveSettings(); }
+            if (ui.Button(new(cx - 40, 300, 80, 18), "BACK")) _settingsOpen = false;
             return;
         }
         if (HelpOpen)
         {
-            ui.Panel(new(cx - 200, 114, 400, 190)); ui.Text(cx - 190, 120, Help, Pal.White);
+            ui.Panel(new(cx - 200, 114, 400, 190)); ui.Text(cx - 190, 120, HelpText, Pal.White);
             if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) HelpOpen = false;
             return;
         }
@@ -582,7 +657,7 @@ public sealed partial class Main : Node3D
     {
         float cx = ui.Size.X / 2;
         ui.Panel(new(cx - 200, 30, 400, 246), Pal.LCyan);
-        ui.Text(cx - 18, 36, "PAUSED", Pal.LCyan); ui.Text(cx - 190, 48, Help, Pal.White);
+        ui.Text(cx - 18, 36, "PAUSED", Pal.LCyan); ui.Text(cx - 190, 48, HelpText, Pal.White);
         if (ui.Button(new(cx - 130, 232, 260, 15), EdgeScroll ? "SCROLL AT SCREEN EDGE: ON" : "SCROLL AT SCREEN EDGE: OFF", on: EdgeScroll, tip: "Also keeps the pointer inside the window while you play")) { EdgeScroll = !EdgeScroll; SaveSettings(); }
         bool match = !W.Options.Arena;
         float x = cx - (match ? 175 : 130);
@@ -624,9 +699,11 @@ public sealed partial class Main : Node3D
     {
         Sfx.Muted = true;
         if (_args.TryGetValue("seed", out var s)) Seed = ulong.Parse(s); else Seed = 1;
+        if (_args.TryGetValue("pad", out var look0)) GetTree().CreateTimer(0.05).Timeout += () => { Pad.Pretend(Enum.Parse<Family>(look0, true)); if (_args.TryGetValue("at", out var at0)) { var c = at0.Split(','); Pad.MoveTo(new(float.Parse(c[0]), float.Parse(c[1]))); } if (_args.TryGetValue("wheel", out var w0)) { Pad.Wheel.Open(Enum.Parse<Wheel.Kind>(w0, true)); if (_args.ContainsKey("page")) Pad.Wheel.Turn(1); Pad.Wheel.Point(Vector2.Up.Rotated(float.Parse(_args.GetValueOrDefault("pick", "0")) * MathF.Tau / 8)); } };
         if (_args.TryGetValue("size", out var z)) { var p = z.Split('x'); GetWindow().Size = new(int.Parse(p[0]), int.Parse(p[1])); }
         string scene = _args["scene"];
         if (scene == "ui") { Start(true); _script = UiTest(); return; }
+        if (scene == "pad") { Start(true); int bad = 0; _script = Only(); return; IEnumerator<int> Only() { foreach (var _ in PadTest((what, ok) => { GD.Print($"{(ok ? "ok  " : "FAIL")} {what}"); if (!ok) bad++; })) yield return 0; GD.Print(bad == 0 ? "PAD TEST PASSED" : $"PAD TEST FAILED: {bad}"); Shoot(); } }
         if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
         Start(scene is "arena" or "stress");
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
@@ -718,6 +795,7 @@ public sealed partial class Main : Node3D
     // ---- scripted interface test: real input events, checked against the simulation
 
     IEnumerator<int>? _script; int _scriptWait;
+    void StepScript() { if (_script != null && ++_scriptWait > 4) { _scriptWait = 0; try { if (!_script.MoveNext()) _script = null; } catch (Exception e) { GD.PrintErr("TEST STOPPED: " + e); _script = null; Shoot(); } } }
 
     void Mouse(Vector2 p, MouseButton b = MouseButton.None, bool down = true, bool shift = false)
     {
@@ -727,6 +805,176 @@ public sealed partial class Main : Node3D
     }
 
     void Press(Key k, bool ctrl = false) { Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = true, CtrlPressed = ctrl }); Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = false }); }
+
+    static void Joy(JoyButton b, bool down) => Input.ParseInputEvent(new InputEventJoypadButton { Device = Pad.TestDevice, ButtonIndex = b, Pressed = down });
+    static void Axis(JoyAxis a, float v) => Input.ParseInputEvent(new InputEventJoypadMotion { Device = Pad.TestDevice, Axis = a, AxisValue = v });
+
+    /// <summary>The controller, by its own events only. Continues the interface test.</summary>
+    IEnumerable<int> PadTest(Action<string, bool> check)
+    {
+        IEnumerable<int> Tap(JoyButton b) { Joy(b, true); yield return 0; Joy(b, false); yield return 0; }
+        IEnumerable<int> Wheel(int place, bool shift = false, JoyButton? press = null, int page = 0)
+        {
+            if (shift) Axis(JoyAxis.TriggerLeft, 1);
+            Axis(JoyAxis.TriggerRight, 1); yield return 0;
+            for (int i = 0; i < page; i++) foreach (var _ in Tap(JoyButton.DpadRight)) yield return 0;
+            var d = Vector2.Up.Rotated(place * MathF.Tau / 8);
+            Axis(JoyAxis.LeftX, d.X); Axis(JoyAxis.LeftY, d.Y); yield return 0;
+            Axis(JoyAxis.LeftX, 0); Axis(JoyAxis.LeftY, 0); yield return 0;
+            if (press is { } b) foreach (var _ in Tap(b)) yield return 0;
+            Axis(JoyAxis.TriggerRight, 0); yield return 0;
+            if (shift) Axis(JoyAxis.TriggerLeft, 0);
+            yield return 0;
+        }
+        Vector2 At(float x, float y) => View!.Camera.UnprojectPosition(new(x, View.Ground.HeightAt(new(x, y)), y));
+        void Skip(float seconds) { for (int i = 0; i < seconds * World.TicksPerSecond; i++) Advance(); }
+
+        Leave(); Input.FlushBufferedEvents(); yield return 0;
+        foreach (var _ in Tap(JoyButton.DpadDown)) yield return 0;
+        check("a controller takes over the texts and the pointer", Pad.Active && Pad.Drives && Ui.OverButton);
+        for (int i = 0; i < 6; i++) foreach (var _ in Tap(JoyButton.DpadUp)) yield return 0;
+        foreach (var _ in Tap(JoyButton.A)) yield return 0;
+        check("D-pad and A start a skirmish", Playing && !W.Options.Arena);
+        My.Carbon = My.Silicon = 9000; View!.Focus = new(15, 56); View.ViewHeight = 16; yield return 0;
+
+        // pointer, camera
+        var was = Ui.Mouse; Axis(JoyAxis.LeftX, 1); yield return 0; yield return 0; Axis(JoyAxis.LeftX, 0); yield return 0;
+        check("left stick moves the pointer", Ui.Mouse.X > was.X + 5 && Math.Abs(Ui.Mouse.Y - was.Y) < 2);
+        var focus = View.Focus; Pad.MoveTo(new(0, 150)); Axis(JoyAxis.LeftX, -1); yield return 0; yield return 0; Axis(JoyAxis.LeftX, 0); yield return 0;
+        check("pushing at the edge scrolls", View.Focus != focus);
+        focus = View.Focus; yield return 0; yield return 0;
+        check("resting at the edge does not", View.Focus == focus);
+        Axis(JoyAxis.RightX, 1); yield return 0; yield return 0; Axis(JoyAxis.RightX, 0); yield return 0;
+        check("right stick scrolls", View.Focus != focus);
+        float zoom = View.ViewHeight; Axis(JoyAxis.TriggerLeft, 1); Axis(JoyAxis.RightY, -1); yield return 0; yield return 0; Axis(JoyAxis.RightY, 0); Axis(JoyAxis.TriggerLeft, 0); yield return 0;
+        check("and zooms with the left trigger", View.ViewHeight < zoom);
+        View.Focus = new(15, 56); View.ViewHeight = 16; yield return 0;
+
+        // selecting and orders
+        foreach (var _ in Tap(JoyButton.DpadUp)) yield return 0;
+        check("D-pad up selects the hero", Sel.SetEquals([My.HeroId]));
+        Pad.MoveTo(At(20, 57)); yield return 0;
+        foreach (var _ in Tap(JoyButton.X)) yield return 0;
+        yield return 0;
+        var hero = W.Find(My.HeroId)!; hero.Hp = hero.MaxHp = 1e6f; // must outlive the test
+        check("X sends the hero", hero.Order.Type == OrderType.Move && NVec.Distance(hero.Order.Pos, new(20, 57)) < 1.5f);
+        Axis(JoyAxis.TriggerLeft, 1); Pad.MoveTo(At(22, 60)); yield return 0;
+        foreach (var _ in Tap(JoyButton.X)) yield return 0;
+        Axis(JoyAxis.TriggerLeft, 0); yield return 0;
+        check("left trigger and X add an order", hero.Queue.Count == 1);
+        Pad.MoveTo(At(20, 58)); yield return 0;
+        foreach (var _ in Tap(JoyButton.Y)) yield return 0;
+        yield return 0;
+        check("Y is attack-move", hero.Order.Type == OrderType.AttackMove && Cursor == Mode.None);
+        foreach (var _ in Tap(JoyButton.B)) yield return 0;
+        check("B deselects", Sel.Count == 0 && !Paused);
+        var workers = W.Entities.Where(e => e.Kind == Kind.Worker && e.Team == Me).ToList();
+        for (int i = 0; i < workers.Count; i++) { Send(new() { Type = CommandType.Stop, Units = [workers[i].Id] }); workers[i].Pos = workers[i].PrevPos = new(16 + i, 58); }
+        hero.Pos = hero.PrevPos = new(24, 50); yield return 0; yield return 0;
+        Pad.MoveTo(View.ScreenOf(workers[0])); yield return 0;
+        foreach (var _ in Tap(JoyButton.A)) yield return 0;
+        check("A selects", Sel.SetEquals([workers[0].Id]));
+        foreach (var _ in Tap(JoyButton.A)) yield return 0;
+        check("A twice selects the same type", Sel.Count == workers.Count);
+        Sel.Clear();
+        Vector2 a = View.ScreenOf(workers[0]) - new Vector2(24, 24), z = View.ScreenOf(workers[1]) + new Vector2(12, 14);
+        Pad.MoveTo(a); yield return 0; Joy(JoyButton.A, true); yield return 0; Pad.MoveTo(z); yield return 0; Joy(JoyButton.A, false); yield return 0;
+        check("holding A draws a box", Sel.Count >= 2);
+        foreach (var _ in Tap(JoyButton.LeftShoulder)) yield return 0;
+        check("LB selects the army", Sel.SetEquals([My.HeroId]));
+
+        // command wheel: build
+        Select(workers.Select(e => e.Id)); yield return 0;
+        double acc = 0; int tick = W.Tick; Axis(JoyAxis.TriggerRight, 1); yield return 0;
+        check("right trigger opens the command wheel", Pad.Wheel is { IsOpen: true, What: Game.Wheel.Kind.Commands });
+        long t0 = (long)Time.GetTicksMsec(); tick = W.Tick; for (int i = 0; i < 12; i++) yield return 0;
+        acc = (Time.GetTicksMsec() - (ulong)t0) / 1000.0;
+        check("time is slow while it is open", W.Tick - tick < acc * World.TicksPerSecond * 0.5);
+        foreach (var _ in Tap(JoyButton.B)) yield return 0;
+        Axis(JoyAxis.TriggerRight, 0); yield return 0;
+        check("B closes it and does nothing else", !Pad.Wheel.IsOpen && Sel.Count == workers.Count);
+        foreach (var _ in Wheel(1)) yield return 0;
+        check("factory chosen on the wheel", Cursor == Mode.Place && PlaceWhat == "factory1");
+        View.Focus = new(15, 56); yield return 0; Pad.MoveTo(At(16.5f, 60.5f)); yield return 0;
+        foreach (var _ in Tap(JoyButton.A)) yield return 0;
+        yield return 0; Skip(30); yield return 0;
+        var plant = W.Entities.FirstOrDefault(e => e.Kind == Kind.Factory && e.Team == Me);
+        check("factory placed and built", plant?.Done == true && Cursor == Mode.None);
+
+        // design with the controller
+        foreach (var _ in Tap(JoyButton.Back)) yield return 0;
+        check("View opens the designer", Designer.IsOpen);
+        foreach (var _ in Wheel(1)) yield return 0;
+        check("tool wheel fills the grid", Designer.IsOpen && Designer.Parts >= 2);
+        int parts = Designer.Parts;
+        Pad.MoveTo(new(24 + 24, 49 + 24)); yield return 0;
+        for (int i = 0; i < 16 && Designer.Parts == parts; i++) { Pad.MoveTo(new(24 + 48 * (i % 4) + 24, 49 + 48 * (i / 4) + 24)); yield return 0; foreach (var _ in Tap(JoyButton.A)) yield return 0; }
+        check("A picks a part up", Designer.Holding && Designer.Parts == parts - 1);
+        foreach (var _ in Tap(JoyButton.B)) yield return 0;
+        check("B lets go of it, and the designer stays", !Designer.Holding && Designer.IsOpen);
+        foreach (var _ in Wheel(1)) yield return 0;
+        foreach (var _ in Tap(JoyButton.Y)) yield return 0;
+        yield return 0; yield return 0;
+        check("Y saves the design", My.Designs.Count == 1 && !Designer.IsOpen);
+
+        // factory: cycle, produce several, second page
+        Sel.Clear(); foreach (var _ in Tap(JoyButton.DpadLeft)) yield return 0;
+        check("D-pad left selects the base", Sel.SetEquals([My.BaseId]));
+        foreach (var _ in Tap(JoyButton.DpadLeft)) yield return 0;
+        check("and then the factory", plant != null && Sel.SetEquals([plant.Id]));
+        My.Carbon = My.Silicon = 9000; yield return 0;
+        Axis(JoyAxis.TriggerRight, 1); yield return 0; Axis(JoyAxis.LeftY, -1); yield return 0;
+        foreach (var _ in Tap(JoyButton.A)) yield return 0; foreach (var _ in Tap(JoyButton.A)) yield return 0; Skip(0.1f); // orders are carried out on the next tick
+        check("A on the wheel queues two units and keeps it open", Pad.Wheel.IsOpen && plant!.Production.Count == 2);
+        Axis(JoyAxis.LeftY, 0); Axis(JoyAxis.TriggerRight, 0); yield return 0; yield return 0;
+        check("letting go afterwards adds no third", !Pad.Wheel.IsOpen && plant!.Production.Count == 2);
+        foreach (var _ in Wheel(3, page: 1)) yield return 0;
+        yield return 0;
+        check("upgrade is on the second page", plant!.UpgradeLeft > 0);
+        Send(new() { Type = CommandType.CancelQueue, Units = [plant.Id], Arg = -1 }); Skip(60); yield return 0;
+        check("new units are in group 1", Group(1).Count(id => W.Find(id)?.Kind == Kind.Unit) == 2);
+
+        // groups
+        var scout = W.Entities.First(e => e.Kind == Kind.Unit && e.Team == Me); Select([scout.Id]); yield return 0;
+        foreach (var _ in Wheel(2, shift: true, press: JoyButton.X)) yield return 0;
+        check("X on the group wheel moves a unit to group 3", Group(3).SetEquals([scout.Id]) && !Group(1).Contains(scout.Id));
+        foreach (var _ in Wheel(0, shift: true)) yield return 0;
+        check("letting go on group 1 selects it", Sel.SetEquals(Group(1)) && Sel.Count == 2);
+        foreach (var _ in Wheel(2, shift: true, press: JoyButton.Y)) yield return 0;
+        check("Y empties a group", Group(3).Count == 0);
+
+        // shop
+        Sel.Clear(); yield return 0; My.Carbon = My.Silicon = 9000;
+        foreach (var _ in Wheel(1)) yield return 0;
+        check("the general wheel opens the shop", ShopOpen);
+        int owned = My.Modules.Count; Pad.MoveTo(new(Ui.Size.X - 298 + 30, 32 + 20)); yield return 0;
+        foreach (var _ in Tap(JoyButton.DpadRight)) yield return 0;
+        foreach (var _ in Tap(JoyButton.A)) yield return 0;
+        yield return 0;
+        check("a module is bought", My.Modules.Count == owned + 1);
+        foreach (var _ in Tap(JoyButton.B)) yield return 0;
+        check("B closes the shop", !ShopOpen && !Paused);
+
+        // alert, pause, connection, texts
+        hero = W.Find(My.HeroId)!; hero.Pos = hero.PrevPos = new(20, 58); View.Focus = new(45, 20); yield return 0;
+        W.SpawnUnit(1, StressDesign(0), new NVec(23, 58)); Skip(4); yield return 0;
+        foreach (var _ in Tap(JoyButton.DpadRight)) yield return 0;
+        check("D-pad right goes to the last attack", LastAlert is { } spot && NVec.Distance(View.Focus, spot) < 1);
+        foreach (var _ in Tap(JoyButton.Start)) yield return 0;
+        check("Menu pauses", Paused);
+        foreach (var _ in Tap(JoyButton.B)) yield return 0;
+        check("B resumes", !Paused);
+        Input.ParseInputEvent(new InputEventMouseMotion { Position = new(100, 100), GlobalPosition = new(100, 100) }); yield return 0;
+        check("mouse motion moves the pointer but not the texts", Pad.Active && !Pad.Drives);
+        Press(Key.F2); yield return 0;
+        check("a key brings the keyboard texts back", !Pad.Active);
+        foreach (var _ in Tap(JoyButton.LeftShoulder)) yield return 0;
+        Pad.Lost(Pad.TestDevice); yield return 0;
+        check("a lost controller pauses the match", Paused && !Pad.Active);
+        check("ids map to the right buttons", Glyphs.Of(0x54C, 0xCE6, false) == Family.PS5 && Glyphs.Of(0x28DE, 0x1205, false) == Family.Deck && Glyphs.Of(0x28DE, 0x11FF, true) == Family.Deck
+            && Glyphs.Of(0x28DE, 0x11FF, false) == Family.Xbox && Glyphs.Of(0x45E, 0xB13, true) == Family.Xbox);
+        Paused = false;
+    }
 
     IEnumerator<int> UiTest()
     {
@@ -932,6 +1180,7 @@ public sealed partial class Main : Node3D
         Check("own plans", Plans.Side == 0);
         Press(Key.Escape); yield return 0;
         Check("escape returns to the result", !Plans.IsOpen && !Paused);
+        foreach (var _ in PadTest(Check)) yield return 0;
         GD.Print(bad == 0 ? "UI TEST PASSED" : $"UI TEST FAILED: {bad}");
         string shots = Path.Combine(Path.GetDirectoryName(LogFolder())!, "build", "shots"); // res:// is not a folder in an exported game
         Directory.CreateDirectory(shots);
@@ -950,7 +1199,7 @@ public sealed partial class Main : Node3D
     {
         if (!_args.TryGetValue("scene", out var scene)) return;
         _testClock += delta; _frames++;
-        if (scene == "ui") return;
+        if (scene is "ui" or "pad") return;
         if (scene == "stress")
         {
             if (_testClock < 2) return;

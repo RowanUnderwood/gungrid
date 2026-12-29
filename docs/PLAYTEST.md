@@ -34,8 +34,14 @@ Same 300 seeds before and after (instant modules, ambush bonus, AI Detectors and
 
 Not judged by a person: how sneaking feels, the size of the ambush bonus, the difficulty levels.
 
+## Controller pass, 29 December 2026
+- Shots at and by flyers are drawn along their real height. The 300 seeds used before end identically, with the same state hashes.
+- New units and the hero join group 1; units put into another group leave it.
+- Controller support is tested with made-up controller events (`--scene=pad`, also part of `--scene=ui`). Stress test on a Steam Deck unchanged: about 2.3 ms average.
+- Not tried by hand yet: Deck controls and touchpads through Steam, real Xbox and PS5 controllers (cable and Bluetooth), rumble, pointer speed, a whole match without mouse and keyboard.
+
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
-- Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen, the Deck's own controls (no gamepad support yet).
+- Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen.
 - Never run: Windows ARM64 build, RTX Spark.
 - The AI can still need long to break a passive opponent on some seeds (seed 1: 30.5 minutes).

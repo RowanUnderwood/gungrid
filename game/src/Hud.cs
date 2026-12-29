@@ -7,9 +7,10 @@ namespace GunGrid.Game;
 /// <summary>Resource bar, minimap, selection panel, command card, shop and messages.</summary>
 public sealed class Hud(Main m)
 {
-    sealed record Cmd(Key Key, string Label, string Tip, Action Act, bool Enabled = true, bool On = false, Color? Colour = null);
+    sealed record Cmd(Key Key, string Label, string Tip, Action Act, bool Enabled = true, bool On = false, Color? Colour = null, string? Name = null);
 
-    const int BarH = 76, MiniW = 148;
+    public const int BarH = 76;
+    const int MiniW = 148;
     readonly List<(string text, ulong until)> _log = [];
     readonly List<Cmd> _cmds = [];
     ImageTexture? _mini; Map? _miniMap; int _miniNext;
@@ -29,6 +30,46 @@ public sealed class Hud(Main m)
         if (c.Enabled) { m.Sfx.Play("click"); c.Act(); } else m.Sfx.Play("error");
     }
 
+    // ---------------------------------------------------------------- wheels
+
+    public bool HasCommands => _cmds.Count > 0;
+
+    /// <summary>The command card for the wheel: each key keeps its place. The card's first two rows are one page, its last row the next.</summary>
+    public Wheel.Slice?[] CommandSlices() => [.. Slots.Select(k => _cmds.FirstOrDefault(c => c.Key == k) is { } c
+        ? new Wheel.Slice(c.Name ?? c.Label switch
+        {
+            "ATTK" => "ATTACK", "RETRN" => "RETREAT", "UNLCK" => "UNLOCK", "FACT" => "FACTORY", "UPGR" => "UPGRADE", "WORKR" => "WORKER", "UNDO" => "CANCEL LAST", "NEW" => "NEW DESIGN",
+            _ => c.Label.Replace("GRP", "GROUP"),
+        }, c.Tip, c.Act, c.Enabled, c.On, c.Colour) : null)];
+
+    public Wheel.Slice?[] GeneralSlices()
+    {
+        var mine = m.W.Entities.Where(e => e.Team == m.Me).ToList();
+        void Go(IEnumerable<Entity> es) { m.Select(es.Select(e => e.Id)); m.Centre(m.Selected); }
+        var army = mine.Where(e => e.Kind is Kind.Unit or Kind.Hero).ToList(); var plants = mine.Where(e => e.Kind == Kind.Factory).ToList(); int idle = m.IdleWorkers.Count;
+        bool match = !m.W.Options.Arena;
+        return
+        [
+            new("DESIGN", "Design units on the grid", () => m.Designer.Open(), Colour: Pal.LCyan),
+            match ? new("SHOP", "Buy and sell modules", m.ToggleShop, Colour: Pal.Yellow) : null,
+            match ? new("HERO GEAR", "Equip modules on the hero", () => m.Designer.Open(-1), Colour: Pal.Yellow) : null,
+            match ? new($"IDLE {idle}", "Select the workers with nothing to do", m.SelectIdle, idle > 0) : null,
+            match ? new("BASE", "Select the main base and go there", () => Go(mine.Where(e => e.Kind == Kind.Base))) : null,
+            match ? new($"FACTORIES {plants.Count}", "Select every factory. Orders go to the one that finishes first.", () => Go(plants), plants.Count > 0) : null,
+            new($"ARMY {army.Count}", "Select every fighter and go there", () => Go(army), army.Count > 0),
+            new("PAUSE", "Pause and help", () => m.Paused = true),
+        ];
+    }
+
+    public Wheel.Slice?[] GroupSlices() => [.. Enumerable.Range(1, 8).Select(n =>
+    {
+        m.Group(n).RemoveWhere(id => m.W.Find(id) == null);
+        int count = m.Group(n).Count;
+        void Put() { var ids = m.Selected.Where(e => e.Team == m.Me).Select(e => e.Id).ToList(); if (ids.Count == 0) { Say("Nothing selected"); return; } m.Assign(ids, n, true); Say($"Group {n}: {m.Group(n).Count}"); }
+        return new Wheel.Slice(n == 1 ? $"1 ARMY {count}" : $"{n}\n{(count > 0 ? count : "-")}", (count > 0 ? "Select this group." : "Empty.") + (n == 1 ? " New units and the hero join group 1 on their own." : " Units put in here leave group 1."),
+            () => m.Select(m.Group(n)), count > 0, count > 0 && m.Sel.SetEquals(m.Group(n)), Second: Put, Third: () => m.Assign([], n, false));
+    })];
+
     public void Draw(Ui ui)
     {
         _size = ui.Size;
@@ -45,7 +86,7 @@ public sealed class Hud(Main m)
         if (m.W.Options.Arena) ArenaPanel(ui);
         else if (m.ShopOpen) Shop(ui);
         if (m.Cursor != Main.Mode.None)
-            ui.Text(ui.Mouse.X + 10, ui.Mouse.Y + 6, m.Cursor switch { Main.Mode.AttackMove => "ATTACK", Main.Mode.Spawn => "SPAWN", Main.Mode.Sneak => "SNEAK", _ => m.PlaceWhy ?? Title(m.PlaceWhat) + " (Shift: more)" }, m.Cursor == Main.Mode.AttackMove || m.Cursor == Main.Mode.Place && m.PlaceWhy != null ? Pal.LRed : Pal.LGreen);
+            ui.Text(ui.Mouse.X + 10, ui.Mouse.Y + 6, m.Cursor switch { Main.Mode.AttackMove => "ATTACK", Main.Mode.Spawn => "SPAWN", Main.Mode.Sneak => "SNEAK", _ => m.PlaceWhy ?? Title(m.PlaceWhat) + (m.Pad.Active ? "" : " (Shift: more)") }, m.Cursor == Main.Mode.AttackMove || m.Cursor == Main.Mode.Place && m.PlaceWhy != null ? Pal.LRed : Pal.LGreen);
     }
 
     string HeroNews(Team t)
@@ -166,8 +207,8 @@ public sealed class Hud(Main m)
             ui.Text(x, y + 22, $"Your workers here: {crew} of {World.NodeSlots}", Pal.Grey);
             return;
         }
-        if (s.Kind == Kind.Chest) { ui.Text(x, y + 12, m.W.ChestGuarded(s) ? "Guarded. Defeat the Rogues first." : "Right-click with the hero to open.", Pal.White); return; }
-        if (s.Kind == Kind.Shop) { ui.Text(x, y + 12, "Bring a unit here, then press B.", Pal.White); return; }
+        if (s.Kind == Kind.Chest) { ui.Text(x, y + 12, m.W.ChestGuarded(s) ? "Guarded. Defeat the Rogues first." : m.Pad.Active ? $"Select the hero, point here and press {m.Pad.Name(Btn.X)} to open." : "Right-click with the hero to open.", Pal.White); return; }
+        if (s.Kind == Kind.Shop) { ui.Text(x, y + 12, m.Pad.Active ? $"Bring a unit here, then open the shop: {m.Pad.Name(Btn.LT)} + {m.Pad.Name(Btn.View)}." : "Bring a unit here, then press B.", Pal.White); return; }
         if (s.Kind == Kind.Item) { ui.Text(x, y + 12, Ui.Wrap(s.Item!.Def.Desc, (int)(w / 6)), Pal.White); return; }
         Bar(ui, x, y + 10, 90, s.Hp / s.MaxHp, HpColour(s));
         ui.Text(x + 96, y + 8, $"{Math.Ceiling(s.Hp)}/{s.MaxHp:0}" + (s.MaxShield > 0 ? $" +{s.Shield:0}" : ""), Pal.White);
@@ -235,7 +276,7 @@ public sealed class Hud(Main m)
         if (mine.Count == 0) return;
         var t = m.My;
         int[] ids = [.. mine.Select(e => e.Id)];
-        void Add(Key k, string label, string tip, Action act, bool ok = true, bool on = false, Color? c = null) => _cmds.Add(new(k, label, tip, act, ok, on, c));
+        void Add(Key k, string label, string tip, Action act, bool ok = true, bool on = false, Color? c = null, string? name = null) => _cmds.Add(new(k, label, tip, act, ok, on, c, name));
         string Price(int c, int s) => $"{c} carbon" + (s > 0 ? $", {s} silicon" : "");
 
         if (mine.Any(e => e.Mobile))
@@ -270,14 +311,14 @@ public sealed class Hud(Main m)
             Build(Key.W, "FACT", "factory1", "Factory: builds 4x4 designs. Upgrade it for 6x6 and 8x8.");
             int i = 0;
             foreach (var d in t.Designs.Values.Where(d => d.Body == BodyType.Structure).Take(4))
-                Add(Slots[8 + i++], Short(d), $"Turret: {d.Name}\n{Price(d.Stats.Carbon, d.Stats.Silicon)}, cap {d.Stats.Cap}", () => { m.Cursor = Main.Mode.Place; m.PlaceWhat = "turret"; m.PlaceDesign = d.Id; }, t.Carbon >= d.Stats.Carbon && t.Silicon >= d.Stats.Silicon, c: Pal.LCyan);
+                Add(Slots[8 + i++], Short(d), $"Turret: {d.Name}\n{Price(d.Stats.Carbon, d.Stats.Silicon)}, cap {d.Stats.Cap}", () => { m.Cursor = Main.Mode.Place; m.PlaceWhat = "turret"; m.PlaceDesign = d.Id; }, t.Carbon >= d.Stats.Carbon && t.Silicon >= d.Stats.Silicon, c: Pal.LCyan, name: d.Name);
         }
         else if (mine.All(e => e.Kind == Kind.Factory))
         {
             int i = 0, best = mine.Where(e => e.Done).Select(e => World.GridForTier(e.Tier)).DefaultIfEmpty(0).Max();
             foreach (var d in t.Designs.Values.Where(d => d.Body != BodyType.Structure).Take(8))
                 Add(Slots[i++], Short(d), $"{d.Name} ({d.GridSize}x{d.GridSize} {d.Body})\n{Price(d.Stats.Carbon, d.Stats.Silicon)}, cap {d.Stats.Cap}, {d.Stats.BuildSeconds / World.FactorySpeed(mine.Max(e => e.Tier)):0} seconds\nQueued where it finishes first", () => m.Send(new() { Type = CommandType.Produce, Units = ids, Arg = d.Id }),
-                    d.GridSize <= best && t.Carbon >= d.Stats.Carbon && t.Silicon >= d.Stats.Silicon, c: Pal.LCyan);
+                    d.GridSize <= best && t.Carbon >= d.Stats.Carbon && t.Silicon >= d.Stats.Silicon, c: Pal.LCyan, name: d.Name);
             int g = mine[0].AutoGroup;
             Add(Key.Z, g == 0 ? "GRP -" : $"GRP {g}", "New units join this control group. Click to change. Group 1 is the main army; -: none.", () => m.Send(new() { Type = CommandType.AutoGroup, Units = ids, Arg = (g + 1) % 10 }), on: g > 0);
             Add(Key.X, "UNDO", "Cancel the last queued unit and get the cost back", () => { var f = mine.MaxBy(e => e.Production.Count)!; m.Send(new() { Type = CommandType.CancelQueue, Units = [f.Id], Arg = f.Production.Count - 1 }); }, mine.Any(e => e.Production.Count > 0));
@@ -362,13 +403,13 @@ public sealed class Hud(Main m)
         float x = _size.X - 126, y = 16;
         var designs = m.My.Designs.Values.Where(d => d.Body != BodyType.Structure).ToList();
         ui.Panel(new(x, y, 124, 34 + 15 * Math.Max(1, designs.Count) + 66), Pal.LCyan);
-        ui.Text(x + 6, y + 5, "SPAWN (Shift: more)", Pal.LCyan);
+        ui.Text(x + 6, y + 5, m.Pad.Active ? $"SPAWN ({m.Pad.Name(Btn.LT)}: more)" : "SPAWN (Shift: more)", Pal.LCyan);
         float yy = y + 16;
         void Row(Design d, int team, Rect2 r, string label)
         {
             if (ui.Button(r, label, on: m.Cursor == Main.Mode.Spawn && m.SpawnDesign == d && m.SpawnTeam == team, colour: Pal.Team(team))) { m.Cursor = Main.Mode.Spawn; m.SpawnDesign = d; m.SpawnTeam = team; }
         }
-        if (designs.Count == 0) { ui.Text(x + 6, yy + 3, "Press G to design", Pal.Grey); yy += 15; }
+        if (designs.Count == 0) { ui.Text(x + 6, yy + 3, m.Pad.Active ? $"{m.Pad.Name(Btn.View)}: design" : "Press G to design", Pal.Grey); yy += 15; }
         foreach (var d in designs) { Row(d, 0, new(x + 5, yy, 76, 13), d.Name[..Math.Min(12, d.Name.Length)]); Row(d, 1, new(x + 83, yy, 36, 13), "ENEMY"); yy += 15; }
         ui.Text(x + 6, yy + 3, "Rogues", Pal.LMagenta); yy += 13;
         int i = 0;
