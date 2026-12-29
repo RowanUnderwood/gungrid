@@ -5,6 +5,7 @@ using GunGrid.Sim;
 
 // GunGrid.Headless batch [matches] [firstSeed] [outFile]   AI against AI, one JSON line per match
 // GunGrid.Headless idle [seeds]                            AI against a player who does nothing
+// GunGrid.Headless siege [seeds] [firstSeed]               AI against idle units holding the high ground, as in playtest 9199
 // GunGrid.Headless record [seed] [folder]                  AI against AI, written as a match log
 // GunGrid.Headless replay file [--from s] [--to s] [--step s]   runs a match log again; with a window, prints it in detail
 // GunGrid.Headless serve [port]                            playtest bridge
@@ -63,6 +64,31 @@ if (mode == "idle")
     return;
 }
 
+if (mode == "siege")
+{
+    int n = Int(1, 12), from = Int(2, 1);
+    var report = new string[n]; var sum = new (bool won, bool hurt, float minutes)[n];
+    Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i =>
+    {
+        var w = new World(new() { Seed = (ulong)(from + i) }); var bot = new Bot(w, 1, w.Options.Seed);
+        var army = Siege.Defenders(w);
+        float hp = army.Sum(e => e.Hp), hurt = -1;
+        while (w.Winner < 0 && w.Seconds < 3600)
+        {
+            bot.Step(); w.Step();
+            // Early raids by the hero do not count: the question is whether waves hurt the defence.
+            if (hurt < 0 && army.Sum(e => Math.Max(0, e.Hp)) < hp * 0.75f) hurt = w.Seconds / 60;
+        }
+        var t = w.Teams[1];
+        sum[i] = (w.Winner == 1, hurt >= 0, w.Seconds / 60);
+        report[i] = $"seed {w.Options.Seed}: {(w.Winner == 1 ? "AI won" : "HELD")} at {w.Seconds / 60:0.0} min; defenders lost {army.Count(e => !e.Alive)}/{army.Count}, a quarter of their hp gone at {(hurt < 0 ? "never" : $"{hurt:0.0} min")}; "
+            + $"AI lost {t.UnitsLost}, attacks {bot.Attacks.Count}, built with flyer {t.Fielded.GetValueOrDefault("body_fly")}, mast {t.Fielded.GetValueOrDefault("pas_sight")}; designs {string.Join(", ", t.Tallies.Where(k => k.Key > 0).Select(k => $"#{k.Key} cost {k.Value.Cost} x{k.Value.Built}"))}";
+    });
+    foreach (var line in report) Console.WriteLine(line);
+    Console.WriteLine($"{n} sieges: broken {sum.Count(s => s.won)}, defence hurt {sum.Count(s => s.hurt)}, median end {sum.Select(s => s.minutes).Order().ElementAt(n / 2):0.0} min");
+    return;
+}
+
 if (mode == "trace")
 {
     var w = new World(new() { Seed = (ulong)Int(1, 1) });
@@ -110,3 +136,27 @@ Console.WriteLine($"length min/median/max: {times[0]:0.0} / {times[count / 2]:0.
 string Mid(IEnumerable<float> v) { var l = v.Where(x => x > 0).Order().ToList(); return l.Count == 0 ? "-" : $"{l[l.Count / 10]:0.0}/{l[l.Count / 2]:0.0}/{l[l.Count * 9 / 10]:0.0} ({l.Count})"; }
 var all = notes.SelectMany(n => n.teams).ToList();
 Console.WriteLine($"p10/p50/p90: tier 2 min {Mid(all.Select(t => t.t2))}, tier 3 min {Mid(all.Select(t => t.t3))}, gathered per min {Mid(all.Select(t => t.income))}; attacks {notes.Average(n => n.attacks):0.0}, raids {notes.Average(n => n.raids):0.0} per match");
+
+/// <summary>The defence that nothing could break in playtest 9199: seven flak rovers and two howitzer rovers on the base plateau.</summary>
+static class Siege
+{
+    static Placement P(string id, int x, int y, int rot = 0)
+    {
+        var d = ModuleDb.Get(id);
+        return new(d.Kind == ModuleKind.Connector ? new Module(0, d, d.Edges) : Module.Create(0, d, new Rng(1)), x, y, rot);
+    }
+
+    static readonly Design Flak = new(6, [P("body_drive", 2, 3), P("con_i4", 1, 2), P("wpn_flak", 1, 1), P("wpn_flak", 2, 1), P("wpn_cannon", 3, 1), P("wpn_acid", 4, 1), P("pas_rate", 1, 3), P("pas_crit", 3, 3)], "FlakRover");
+    static readonly Design Acid = new(8, [P("body_drive", 3, 5), P("con_i4", 1, 4), P("con_i3", 5, 4), P("wpn_flak", 1, 3), P("wpn_arty", 2, 3), P("wpn_ap", 3, 3), P("wpn_acid", 4, 3), P("wpn_acid", 5, 3), P("wpn_ice", 6, 3),
+        P("pas_crit", 1, 5), P("pas_crit", 2, 5), P("pas_chain", 4, 5), P("pas_servo", 5, 5), P("pas_anchor", 6, 5)], "AcidRover");
+
+    public static List<Entity> Defenders(World w)
+    {
+        if (Flak.Error != null || Acid.Error != null) throw new InvalidOperationException(Flak.Error ?? Acid.Error);
+        var list = new List<Entity>();
+        for (int i = 0; i < 7; i++) list.Add(w.SpawnUnit(0, Flak, new(19 + i % 2 * 1.6f, 52 + i * 1.1f)));
+        for (int i = 0; i < 2; i++) list.Add(w.SpawnUnit(0, Acid, new(16.5f + i * 2, 52)));
+        w.Submit(new Command { Type = CommandType.Lock, Team = 0, Units = [list[^1].Id], Arg = 1 });
+        return list;
+    }
+}

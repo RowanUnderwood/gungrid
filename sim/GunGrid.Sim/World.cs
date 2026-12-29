@@ -27,7 +27,8 @@ public sealed partial class World
     public readonly List<SimEvent> Events = [];
     public readonly DropPool Loot;
     readonly DropPool _shopPool, _roguePool;
-    readonly Rng _combat, _setup;
+    readonly Rng _combat, _setup, _flyerLuck;
+    bool _flyerOffered;
     readonly List<Command> _inbox = [];
     int _nextId = 1, _nextModule = 1, _nextDesign = 1, _rogueCursor, _restocks;
     public int Tick { get; private set; }
@@ -42,6 +43,7 @@ public sealed partial class World
         Paths = new Paths(Map);
         _combat = new Rng(options.Seed ^ 0xC0);
         _setup = new Rng(options.Seed ^ 0x5E);
+        _flyerLuck = new Rng(options.Seed ^ 0xF1);
         Loot = new DropPool(options.Seed ^ 0x100);
         _shopPool = new DropPool(options.Seed ^ 0x5409);
         _roguePool = new DropPool(options.Seed ^ 0x9061);
@@ -203,7 +205,7 @@ public sealed partial class World
         e.ReplicateSeconds = e.IsCopy ? 0 : s.ReplicateSeconds; e.ReplicateTimer = e.ReplicateSeconds;
         SetMounts(e, s.Mounts); e.AimDir = -1;
         e.CanLock = s.Anchor; e.LockWanted = false; e.LockProgress = 0;
-        e.Sight = (s.Body == BodyType.Flying ? 10 : 9) + s.SightBonus;
+        e.Sight = (s.Body == BodyType.Flying ? 10 : 9) + s.SightBonus; e.SeesUp = s.SeesUp;
     }
 
     Entity SpawnHero(Team t, Vector2 pos)
@@ -352,13 +354,13 @@ public sealed partial class World
             int h = e.Body == BodyType.Flying ? 9 : Map.HeightAt(e.Pos);
             int x0 = Math.Max(0, (int)(e.Pos.X - s)), x1 = Math.Min(n - 1, (int)(e.Pos.X + s));
             int y0 = Math.Max(0, (int)(e.Pos.Y - s)), y1 = Math.Min(n - 1, (int)(e.Pos.Y + s));
-            bool onRamp = Map.TerrainAt(e.Pos) == Terrain.Ramp;
+            bool seesUp = e.SeesUp || Map.TerrainAt(e.Pos) == Terrain.Ramp;
             for (int y = y0; y <= y1; y++)
                 for (int x = x0; x <= x1; x++)
                 {
                     float dx = x + .5f - e.Pos.X, dy = y + .5f - e.Pos.Y;
                     int i = y * n + x;
-                    if (dx * dx + dy * dy > s * s || (Map.Height[i] > h && !onRamp)) continue;
+                    if (dx * dx + dy * dy > s * s || (Map.Height[i] > h && !seesUp)) continue;
                     t.Visible[i] = t.Explored[i] = true;
                 }
             if (e.DetectRange > 0)

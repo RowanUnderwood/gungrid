@@ -141,6 +141,9 @@ public sealed class Bot
     int _pioneers, _savingSince, _failCap, _fails, _need, _scout, _outpostRetry, _bodyLockUntil;
     BodyType? _avoidBody;
     bool _saving;
+    // After a failed attack on the base
+    bool _baseFailed, _blind, _coveting; // _blind: it died below high ground, which its units could not see
+    int _mainTick;                       // when a main design was last ordered, or saving for one began
     /// <summary>Attacks launched so far, for tests: what each aimed at and how large it was.</summary>
     public readonly List<(Vector2 goal, bool raid, Vector2? via, int cap)> Attacks = [];
     /// <summary>How each attack ended: where its last units were, when, and whether it failed.</summary>
@@ -202,6 +205,7 @@ public sealed class Bot
         var building = Own(Kind.Worker).Where(e => e.Order.Type == OrderType.Build).ToList();
         foreach (var site in Own(Kind.Depot).Concat(Own(Kind.Factory)).Concat(Own(Kind.Turret)).Where(e => !e.Done))
             if (!building.Any(b => b.Order.Target == site.Id) && FreeWorker(site.Pos) is { } h) { Do(new() { Type = CommandType.Build, Units = [h.Id], Text = "depot", Target = site.Id }); return; }
+        if (BuySiegeBreaker()) return;
         if (building.Count >= 2) return;
 
         SendIdleWorkers();
@@ -299,11 +303,29 @@ public sealed class Bot
         return null;
     }
 
+    bool Owns(string id) => _t.Modules.Values.Any(o => o.Module.Def.Id == id);
+
+    /// <summary>After a failed attack on the base: a flyer or Sensor Mast on offer comes before anything else. True while it has a claim on the money.</summary>
+    bool BuySiegeBreaker()
+    {
+        _coveting = false;
+        if (!_baseFailed || ThreatAtHome()) return false;
+        int i = Array.FindIndex(_t.Shop, o => o?.Module.Def.Id is "body_fly" or "pas_sight" && !Owns(o.Module.Def.Id));
+        if (i < 0) return false;
+        _coveting = true;
+        if (_t.Carbon < _t.Shop[i]!.Carbon || _t.Silicon < _t.Shop[i]!.Silicon) return true;
+        Do(new() { Type = CommandType.Buy, Arg = i });
+        _bodyLockUntil = 0; _lastDesignTick = -99999; _poolSeen = -1; // redesign with it at once
+        return true;
+    }
+
+    bool ThreatAtHome() => Enemies.Any(e => e.Kind != Kind.Worker && Vector2.Distance(e.Pos, _home) < 18);
+
     void Shop()
     {
         if (_t.Designs.Count == 0) return;
         for (int i = 0; i < _t.Shop.Length; i++)
-            if (_t.Shop[i] is { } o && o.Module.Def.Kind != ModuleKind.Body && _t.Carbon > (o.Carbon + 130) * _shopping && _t.Silicon > (o.Silicon + 60) * _shopping && !_saving)
+            if (_t.Shop[i] is { } o && (o.Module.Def.Kind != ModuleKind.Body || (o.Module.Def.Body == BodyType.Flying && !Owns(o.Module.Def.Id))) && _t.Carbon > (o.Carbon + 130) * _shopping && _t.Silicon > (o.Silicon + 60) * _shopping && !_saving)
             {
                 int have = _t.Modules.Values.Count(m => m.State == ModuleState.Pool && m.Module.Def.Kind == o.Module.Def.Kind);
                 if (have >= 3) continue;
@@ -368,6 +390,7 @@ public sealed class Bot
     float Value(Design d)
     {
         float s = DesignSearch.Score(d), seen = _seen.Sum(), dps = d.Stats.Mounts.Sum(m => m.Dps);
+        if (_blind && (d.Body == BodyType.Flying || d.Stats.SeesUp)) s *= 1.3f;
         if (seen < 200 || dps <= 0) return s;
         float fit = 0;
         for (int b = 0; b < 4; b++) fit += _seen[b] / seen * d.Stats.Mounts.Sum(m => m.Dps * ModuleDb.Multiplier(m.Def.DamageType, (BodyType)b)) / dps;
@@ -376,12 +399,17 @@ public sealed class Bot
 
     void Production()
     {
-        if (_saving && !Enemies.Any(e => e.Kind != Kind.Worker && Vector2.Distance(e.Pos, _home) < 18)) return;
+        bool threat = ThreatAtHome();
+        if ((_saving || _coveting) && !threat) return;
         var fs = Own(Kind.Factory).Where(f => f.Done).ToList();
         if (fs.Count == 0) return;
         // Save up for a fallen hero once there is some army to defend with.
         var (hc, hs) = _w.ResurrectCost(_t);
         if (_t.HeroId == 0 && !_w.HeroQueued(_t) && (_t.Carbon < hc || _t.Silicon < hs) && hc <= 400 && Own(Kind.Unit).Sum(e => e.Cap) >= 30) return;
+        // A failed attack changed the main design. Save for it rather than spend everything on the cheaper second one,
+        // but not for so long that no army grows.
+        DesignStats? next = _baseFailed && !threat && _t.Designs.TryGetValue(_main, out var md) && fs.Any(f => World.GridForTier(f.Tier) >= md.GridSize) ? md.Stats : null;
+        if (next != null && _w.Tick - _mainTick > 90 * World.TicksPerSecond) next = null;
         foreach (var f in fs)
         {
             if (f.Production.Count > 1) continue;
@@ -389,9 +417,15 @@ public sealed class Bot
             if (options.Count == 0) continue;
             int pick = options[options.Count > 1 && _rng.Next(3) == 0 ? 1 : 0];
             var s = _t.Designs[pick].Stats;
+            if (next != null && pick != _main && (_t.Carbon < s.Carbon + next.Carbon || _t.Silicon < s.Silicon + next.Silicon))
+            {
+                if (!options.Contains(_main)) continue;
+                pick = _main; s = next;
+            }
             if (_t.CapUsed + s.Cap > _t.CapMax && f.Production.Count > 0) continue;
             if (_t.Carbon < s.Carbon + (_t.CapMax - _t.CapUsed < 8 ? 80 : 0) || _t.Silicon < s.Silicon) continue;
             Do(new() { Type = CommandType.Produce, Units = [f.Id], Arg = pick });
+            if (pick == _main || next == null) _mainTick = _w.Tick;
             return;
         }
     }
@@ -463,6 +497,16 @@ public sealed class Bot
     /// <summary>Known enemy buildings away from the main base, nearest first.</summary>
     Vector2? Outlying() => _known.Values.Where(p => Vector2.Distance(p, _enemy) > 16).OrderBy(p => Vector2.Distance(p, _home)).Select(p => (Vector2?)p).FirstOrDefault();
 
+    /// <summary>Whether there is ground above this spot from which a unit there could be shot unseen.</summary>
+    bool HighGroundNear(Vector2 at)
+    {
+        const int r = 10;
+        for (int dy = -r; dy <= r; dy++)
+            for (int dx = -r; dx <= r; dx++)
+                if (dx * dx + dy * dy <= r * r && _w.Map.HeightAt(at + new Vector2(dx, dy)) > _w.Map.HeightAt(at)) return true;
+        return false;
+    }
+
     void EndAttack(bool failed)
     {
         _attacking = false; _lastWaveTick = _w.Tick;
@@ -470,7 +514,12 @@ public sealed class Bot
         if (failed)
         {
             _fails++; _failCap = _launchCap; _failRoute = _launchRoute;
-            if (_raid == null) { _avoidBody = _t.Designs.GetValueOrDefault(_main)?.Body; _lastDesignTick = -99999; _poolSeen = -1; }
+            if (_raid == null)
+            {
+                _baseFailed = true; _mainTick = _w.Tick;
+                _blind = HighGroundNear(_strikeAt);
+                _avoidBody = _t.Designs.GetValueOrDefault(_main)?.Body; _lastDesignTick = -99999; _poolSeen = -1;
+            }
         }
         _raid = null; _route = [];
     }

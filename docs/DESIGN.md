@@ -8,8 +8,10 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **Workers:** four per node and side. Each one belongs to the nearest base or depot with explored nodes within 10 tiles and never moves to another site by itself; spare workers wait beside it. Buildings keep 2 tiles away from nodes.
 - **Factories:** tiers 2 and 3 are upgrades (250/150 and 450/350). Higher tiers work 25% and 50% faster. Build time is the sum of the modules: body 6 s, weapon 4, passive 3, connector 2.
 - **Ramps:** the lower half is open from the side, the upper half only from high ground.
+- **High ground:** ground units cannot see up onto higher ground, so they cannot shoot at it either, unless a team mate sees it: a flyer, a unit on a ramp, or one with a Sensor Mast. Shots at ground units standing higher do 15% less damage. There is no bonus for shooting down.
+- **Flyers in shops:** until the base shops (same offers for both sides) have offered a Flyer Chassis, its chance rises by 25% with every restock, up to certainty at minute 12. After that, normal odds. Rogue shops and chests are not affected.
 - **Siege Anchor:** locks a walker or rover for +50% damage and +40% range. It gives no sight, so it needs a scout.
-- **AI after a failed attack:** goes for outlying buildings it has seen; if there are none, it returns by another route, with other units, or stronger.
+- **AI after a failed attack:** goes for outlying buildings it has seen; if there are none, it returns by another route, with other units, or stronger. It then saves for its new main design, buys the first Flyer Chassis or Sensor Mast on offer, and prefers designs with one if it died below high ground.
 - **Cap:** body 1, weapon 2, passive 1, connector 0. Depots raise it.
 - **Dismantling or changing a design:** removed modules come back after 10 seconds.
 - **Self-Replicator:** copies use cap, cost resources and cannot copy themselves.

@@ -8,6 +8,8 @@ public sealed partial class World
     public const int MaxWorkers = 20;
     public const int RetoolTicks = 10 * TicksPerSecond;
     public const int RestockTicks = 180 * TicksPerSecond;
+    /// <summary>The base shops have offered a flyer by this restock at the latest: minute 12.</summary>
+    public const int FlyerByRestock = 4;
     public const int HeroJob = -1;
     public const float WorkerSeconds = 11, HeroSeconds = 15;
     public const int MaxDesigns = 12;
@@ -117,11 +119,32 @@ public sealed partial class World
     void Restock()
     {
         if (Options.Arena) return;
+        var stock = BaseStock();
         foreach (var t in Teams)
-            for (int i = 0; i < t.Shop.Length; i++) t.Shop[i] = MakeOffer(_shopPool.At(_restocks * t.Shop.Length + i));
+            for (int i = 0; i < t.Shop.Length; i++) t.Shop[i] = MakeOffer(stock[i]);
         foreach (var e in Entities)
             if (e.Kind == Kind.Shop) for (int i = 0; i < e.Offers.Length; i++) e.Offers[i] = MakeOffer(_roguePool.At(_rogueCursor++));
         _restocks++;
+    }
+
+    /// <summary>
+    /// What both base shops offer next. Without a flyer a side may be unable to break a defence on high ground, so the chance
+    /// of one rises with every restock until the first has been offered. After that the pool decides alone.
+    /// </summary>
+    DropPool.Entry[] BaseStock()
+    {
+        int n = Teams[0].Shop.Length;
+        DropPool.Entry[] stock = [.. Enumerable.Range(0, n).Select(i => _shopPool.At(_restocks * n + i))];
+        if (_flyerOffered) return stock;
+        var flyer = ModuleDb.Get("body_fly");
+        if (!stock.Any(e => e.Def == flyer) && _flyerLuck.NextFloat() < _restocks / (float)FlyerByRestock)
+        {
+            int slot = Array.FindIndex(stock, e => e.Def.Kind == ModuleKind.Body);
+            if (slot < 0) slot = _flyerLuck.Next(n);
+            stock[slot] = stock[slot] with { Def = flyer };
+        }
+        _flyerOffered = stock.Any(e => e.Def == flyer);
+        return stock;
     }
 
     Offer MakeOffer(DropPool.Entry d)

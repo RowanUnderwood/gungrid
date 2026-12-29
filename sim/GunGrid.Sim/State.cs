@@ -46,6 +46,8 @@ public sealed class Entity
     internal float StuckTime;
 
     public bool Stealth, IsCopy;
+    /// <summary>Sees onto higher ground from below. Flyers do so anyway, and any unit on a ramp.</summary>
+    public bool SeesUp;
     public float DetectRange, ReplicateSeconds, ReplicateTimer;
     /// <summary>Bit per team that currently detects this cloaked unit.</summary>
     public int DetectedBy;

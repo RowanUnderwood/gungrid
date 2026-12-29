@@ -79,7 +79,7 @@ public sealed class DesignStats
 {
     public BodyType Body;
     public float MaxHp, MaxShield, Speed, TurnRate, Weight, WeightLimit, Radius, DetectRange, ReplicateSeconds, SightBonus, BuildSeconds;
-    public bool Stealth, Anchor;
+    public bool Stealth, Anchor, SeesUp;
     public int Carbon, Silicon, Cap;
     public Mount[] Mounts = [];
     /// <summary>For each placement, the ids of the connector groups it belongs to. Group 0 is the body.</summary>
@@ -255,7 +255,7 @@ public sealed class Design
                 case Effect.Shield: s.MaxShield += d.Value; break;
                 case Effect.Servo: servo += d.Value; break;
                 case Effect.Stealth: s.Stealth = true; break;
-                case Effect.Sight: s.SightBonus += d.Value; break;
+                case Effect.Sight: s.SightBonus += d.Value; s.SeesUp = true; break;
                 case Effect.Anchor: s.Anchor = true; break;
                 case Effect.Detect: s.DetectRange = Math.Max(s.DetectRange, d.Value); break;
                 case Effect.Replicate: s.ReplicateSeconds = s.ReplicateSeconds == 0 ? d.Value : s.ReplicateSeconds * 0.6f; break;

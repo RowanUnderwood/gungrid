@@ -22,6 +22,7 @@ bash tools/export.sh                             # Windows x64, Linux x64, Windo
 ```bash
 dotnet run -c Release --project sim/GunGrid.Headless -- batch 300 1 build/b.jsonl   # AI against AI
 python tools/playtest/report.py build/b.jsonl                                       # balance table
+dotnet run -c Release --project sim/GunGrid.Headless -- siege 60                    # AI against idle units on the high ground
 dotnet run -c Release --project sim/GunGrid.Headless -- serve                       # bridge; see docs/PROTOCOL.md
 dotnet run -c Release --project sim/GunGrid.Headless -- replay playtests/FILE.jsonl # run a logged match again
 python tools/playtest/client.py 1                                                   # scripted player over the bridge

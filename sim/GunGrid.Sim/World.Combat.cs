@@ -13,6 +13,8 @@ public sealed partial class World
     static float Turn(float from, float to, float max) => Wrap(from + Math.Clamp(Wrap(to - from), -max, max));
     static float SlowFactor(Entity e, float now) => now < e.SlowUntil ? 1 - e.Slow : 1;
 
+    /// <summary>Damage factor for shots at ground units standing higher than the shooter.</summary>
+    public const float UphillDamage = 0.85f;
     public const float LockSeconds = 1.5f, LockDamage = 1.5f, LockRange = 1.4f;
 
     /// <summary>Siege Anchor. Extra range does not add sight: targets beyond it must be seen by something else on the team.</summary>
@@ -361,7 +363,7 @@ public sealed partial class World
         if (!o.Alive) return;
         float mul = ModuleDb.Multiplier(p.Type, o.Body);
         if (mul <= 0) return;
-        if (o.Body != BodyType.Flying && Map.HeightAt(o.Pos) > p.FromHeight) mul *= 0.7f; // shooting uphill
+        if (o.Body != BodyType.Flying && Map.HeightAt(o.Pos) > p.FromHeight) mul *= UphillDamage;
         if (!o.Done) mul *= 1.25f;
         float d = damage * mul;
         if (p.Team < Neutral) { Teams[p.Team].DamageDealt += d; if (!Options.Arena) TallyOf(p.Team, p.DesignId).Damage += d; }

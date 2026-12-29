@@ -410,6 +410,51 @@ public class SecondPassTests
         Assert.Contains("reaches no gun", apart.Idle().Single());
     }
 
+    // ---------------------------------------------------------------- high ground
+
+    [Fact]
+    public void BothBaseShopsOfferAFlyerByMinuteTwelve()
+    {
+        int early = 0;
+        for (ulong seed = 1; seed <= 25; seed++)
+        {
+            var w = New(seed);
+            string[] Offers(int team) => [.. w.Teams[team].Shop.Select(o => o!.Module.Def.Id)];
+            int found = -1;
+            for (int restock = 0; restock <= World.FlyerByRestock; restock++)
+            {
+                while (w.Tick < restock * World.RestockTicks) w.Step();
+                Assert.Equal(Offers(0), Offers(1));
+                Assert.Equal(w.Teams[0].Shop.Select(o => o!.Module.Ports), w.Teams[1].Shop.Select(o => o!.Module.Ports));
+                if (found < 0 && Offers(0).Contains("body_fly")) found = restock;
+            }
+            Assert.True(found >= 0, $"seed {seed}: no flyer");
+            if (found < World.FlyerByRestock) early++;
+        }
+        Assert.InRange(early, 13, 25); // the chance rises, it does not jump at the end
+    }
+
+    /// <summary>First damage a cannon at the foot of the base plateau does to a walker on it, or 0.</summary>
+    static float FirstHitUphill(params string[] passives)
+    {
+        var w = New();
+        foreach (var e in w.Entities) if (e.Kind is Kind.Unit or Kind.Hero) e.Hp = 0;
+        var gun = w.SpawnUnit(1, Walker("wpn_cannon", passives), new Vector2(18, 46.5f), MathF.PI / 2);
+        var foe = w.SpawnUnit(0, Make.D(4, Make.At("body_walk", 1, 2)), new Vector2(18, 51.5f));
+        Assert.True(w.Map.HeightAt(foe.Pos) > w.Map.HeightAt(gun.Pos));
+        w.Submit(new Command { Type = CommandType.Hold, Team = 1, Units = [gun.Id] });
+        for (int i = 0; i < 150; i++) { w.Step(); if (foe.Hp < foe.MaxHp) return foe.MaxHp - foe.Hp; }
+        return 0;
+    }
+
+    [Fact]
+    public void OnlyASensorMastSeesUpACliffAndUphillShotsAreWeaker()
+    {
+        Assert.Equal(0, FirstHitUphill());
+        Assert.Equal(10 * World.UphillDamage, FirstHitUphill("pas_sight"), 2);
+        Assert.Equal(0.85f, World.UphillDamage);
+    }
+
     // ---------------------------------------------------------------- match log
 
     [Fact]
@@ -448,6 +493,42 @@ public class SecondPassTests
     }
 
     // ---------------------------------------------------------------- AI
+
+    [Fact]
+    public void TheAiBuysOneFlyerChassis()
+    {
+        var w = New(2);
+        var bot = new Bot(w, 1, 2);
+        var t = w.Teams[1];
+        int bought = 0;
+        w.Executing += c => { if (c.Team == 1 && c.Type == CommandType.Buy && t.Shop[c.Arg]?.Module.Def.Id == "body_fly") bought++; };
+        for (int i = 0; i < 90 * World.TicksPerSecond; i++)
+        {
+            // Always two on offer: one is enough for any number of units.
+            if (i % 30 == 0) { t.Carbon = t.Silicon = 5000; t.Shop[0] = new Offer(Make.Mod("body_fly"), 110, 40); t.Shop[1] = new Offer(Make.Mod("body_fly"), 110, 40); }
+            bot.Step(); w.Step();
+        }
+        Assert.True(bought == 1, $"bought {bought}, chests opened {t.ChestsOpened}");
+        Assert.Contains(t.Modules.Values, o => o.Module.Def.Id == "body_fly");
+    }
+
+    [Fact]
+    public void AfterAFailedAttackTheAiBuildsItsNewMainDesign()
+    {
+        var w = New(4);
+        var bot = new Bot(w, 1, 4);
+        var fort = Make.D(4, Make.At("body_walk", 1, 1), Make.At("wpn_ap", 1, 0), Make.At("wpn_ap", 2, 1, 1), Make.At("wpn_ap", 1, 2, 2), Make.At("wpn_ap", 0, 1, 3));
+        for (int i = 0; i < 6; i++) { var g = w.SpawnUnit(0, fort, new Vector2(15 + i % 2 * 2, 54 + i * 2)); g.Hp = g.MaxHp = 1e6f; g.DamageMul = 4; Do(w, CommandType.Hold, [g.Id]); }
+        while (w.Seconds < 1800 && !bot.Ends.Any(e => e.failed)) { bot.Step(); w.Step(); }
+        Assert.Contains(bot.Ends, e => e.failed);
+        var t = w.Teams[1];
+        const int main = 1; // the first design either side saves here is the AI's main one
+        int mains = t.Tallies[main].Built, others = t.Tallies.Where(k => k.Key > main).Sum(k => k.Value.Built);
+        float until = w.Seconds + 600;
+        while (w.Seconds < until) { bot.Step(); w.Step(); }
+        mains = t.Tallies[main].Built - mains; others = t.Tallies.Where(k => k.Key > main).Sum(k => k.Value.Built) - others;
+        Assert.True(mains >= 6 && mains >= others, $"{mains} main, {others} others");
+    }
 
     [Fact]
     public void AfterAFailedAttackTheAiDoesSomethingElse()
