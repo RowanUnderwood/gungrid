@@ -632,6 +632,7 @@ public sealed partial class Main : Node3D
         if (_args.ContainsKey("surrender")) { Send(new() { Type = CommandType.Surrender }); Advance(); if (_args.GetValueOrDefault("open") == "plans") Plans.Open(); }
         if (_args.TryGetValue("battle", out var n)) TestBattle(int.Parse(n));
         if (_args.ContainsKey("stage")) Stage();
+        if (_args.ContainsKey("air")) TestAir();
         if (_args.TryGetValue("select", out var what))
             Select(W.Entities.Where(e => e.Team == Me && e.Kind.ToString().Equals(what, StringComparison.OrdinalIgnoreCase)).Select(e => e.Id));
         if (_args.TryGetValue("look", out var look))
@@ -658,6 +659,24 @@ public sealed partial class Main : Node3D
         for (int i = 0; i < 300 && W.Entities.Count(e => e.Kind == Kind.Depot) == before; i++) Advance(); // stop on the first frame of building
         for (int i = 0; i < 5; i++) W.SpawnUnit(Me, StressDesign(i), new NVec(20.5f + i * 1.3f, 59.5f), 0);
         Advance();
+    }
+
+    /// <summary>Guns on the ground against flyers in the arena, to see where the shots go.</summary>
+    void TestAir()
+    {
+        Designer.Close();
+        Placement P(string id, int x, int y) { var d = ModuleDb.Get(id); return new(new Module(0, d, d.Edges), x, y, 0); }
+        string[] guns = ["wpn_cannon", "wpn_flak", "wpn_ap", "wpn_ice"];
+        for (int i = 0; i < guns.Length; i++)
+        {
+            string gun = ModuleDb.All.Any(m => m.Id == guns[i]) ? guns[i] : "wpn_cannon";
+            var ground = W.SpawnUnit(0, new Design(4, [P("body_walk", 1, 2), P(gun, 1, 1), P("pas_chain", 1, 3)], "Gun"), new NVec(14, 13 + i * 3), 0);
+            var flyer = W.SpawnUnit(1, new Design(4, [P("body_fly", 1, 2), P("wpn_cannon", 1, 1)], "Flyer"), new NVec(18, 13 + i * 3), MathF.PI);
+            foreach (var e in new[] { ground, flyer }) { e.MaxHp = e.Hp = 1e6f; Submit(e); }
+        }
+        void Submit(Entity e) => W.Submit(new() { Type = CommandType.Hold, Team = e.Team, Units = [e.Id] });
+        for (int i = 0; i < 75; i++) Advance();
+        View!.Focus = new(16, 17);
     }
 
     /// <summary>Fights generated designs in the arena.</summary>

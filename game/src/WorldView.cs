@@ -7,7 +7,7 @@ namespace GunGrid.Game;
 /// <summary>Draws the simulation: units, projectiles, particles, markers and the camera. Never changes it.</summary>
 public sealed partial class WorldView : Node3D
 {
-    sealed class View { public MeshInstance3D Node = null!; public Mesh? Mesh; public int Flash = -100; public bool FlashOn, GhostOn, Spent; }
+    sealed class View { public MeshInstance3D Node = null!; public Mesh? Mesh; public int Flash = -100; public bool FlashOn, GhostOn, Spent, Air; }
     static readonly StringName FlashParam = "flash", GhostParam = "ghost", ScrollParam = "scroll"; // cached: creating these per call feeds the garbage collector
     struct Particle { public Vector3 Pos, Vel; public float Life, Size, Gravity; public Color Colour; }
 
@@ -136,10 +136,11 @@ public sealed partial class WorldView : Node3D
     int _cube, _shadow, _ring, _plan;
     readonly HashSet<int> _alive = [];
 
-    void Cube(Vector3 p, Vector3 size, Color c, float yaw = 0)
+    /// <param name="pitch">Angle upwards, for long shapes whose length is along X.</param>
+    void Cube(Vector3 p, Vector3 size, Color c, float yaw = 0, float pitch = 0)
     {
         if (_cube >= _cubes.InstanceCount) return;
-        _cubes.SetInstanceTransform(_cube, new Transform3D(new Basis(Vector3.Up, yaw).ScaledLocal(size), p));
+        _cubes.SetInstanceTransform(_cube, new Transform3D((pitch == 0 ? new Basis(Vector3.Up, yaw) : new Basis(Vector3.Up, yaw) * new Basis(Vector3.Back, pitch)).ScaledLocal(size), p));
         _cubes.SetInstanceColor(_cube++, c);
     }
 
@@ -214,7 +215,7 @@ public sealed partial class WorldView : Node3D
         foreach (var e in _w.Entities)
         {
             alive.Add(e.Id);
-            if (!_views.TryGetValue(e.Id, out var v)) { _views[e.Id] = v = new View { Node = new MeshInstance3D { MaterialOverride = _unitMat } }; AddChild(v.Node); }
+            if (!_views.TryGetValue(e.Id, out var v)) { _views[e.Id] = v = new View { Air = Airborne(e), Node = new MeshInstance3D { MaterialOverride = _unitMat } }; AddChild(v.Node); }
             bool shown = Shown(e);
             v.Node.Visible = shown;
             if (!shown) continue;
@@ -268,7 +269,8 @@ public sealed partial class WorldView : Node3D
             if (!Reveal && !_w.Teams[ViewTeam].Visible[_w.Map.IndexOf(at)]) continue;
             DrawnProjectiles++;
             var c = Pal.Shot(p.Type);
-            float y = Math.Max(Ground.HeightAt(at), 0) + (p.FromHeight > 5 ? 1.5f : 0.5f), yaw = -MathF.Atan2(p.Vel.Y, p.Vel.X);
+            float y = Math.Max(Ground.HeightAt(at), 0) + (p.FromAir ? 1.5f : 0.5f), yaw = -MathF.Atan2(p.Vel.Y, p.Vel.X), pitch = 0;
+            if ((p.ToAir || p.FromAir) && !p.Lob) (y, pitch) = AirPath(p, at);
             if (p.Lob) { float k = 1 - p.Life / p.LobTotal; y = Ground.HeightAt(at) + 0.5f + MathF.Sin(k * MathF.PI) * 2.4f; }
             var size = p.Type switch
             {
@@ -277,7 +279,7 @@ public sealed partial class WorldView : Node3D
             };
             if (p.Crit) { size *= 1.5f; c = Pal.White; }
             if (p.Type == DamageType.Flame && _rand.Next(3) == 0) c = Pal.Yellow;
-            Cube(new(at.X, y, at.Y), size, c, yaw);
+            Cube(new(at.X, y, at.Y), size, c, yaw, pitch);
         }
 
         for (int i = _arcs.Count - 1; i >= 0; i--)
@@ -306,6 +308,25 @@ public sealed partial class WorldView : Node3D
         _shadows.VisibleInstanceCount = _shadow;
     }
 
+    /// <summary>
+    /// Height and climb of a shot that leaves or reaches a flyer: a straight line from the gun to its target, level after that.
+    /// The simulation is flat, so this changes nothing about what is hit.
+    /// </summary>
+    (float y, float pitch) AirPath(Projectile p, NVec at)
+    {
+        const float air = FlyHeight + 0.15f, gun = 0.5f;
+        float reach = Math.Max(0.5f, p.AimDistance), gone = NVec.Distance(p.From, at);
+        var aim = p.From + (p.Vel.LengthSquared() > 0 ? NVec.Normalize(p.Vel) : default) * reach;
+        aim = NVec.Clamp(aim, new(0.1f), new(_w.Map.Size - 0.1f));
+        float a = Ground.HeightAt(p.From) + (p.FromAir ? air : gun), b = Ground.HeightAt(aim) + (p.ToAir ? air : gun);
+        float y = Mathf.Lerp(a, b, Math.Min(1, gone / reach)), floor = Ground.HeightAt(at) + 0.2f;
+        return y < floor ? (floor, 0) : (y, gone < reach ? MathF.Atan2(b - a, reach) : 0);
+    }
+
+    /// <summary>Middle of a unit above the ground: flyers are up in the air.</summary>
+    float LiftOf(int id, float onGround) => (_w.Find(id) is { } e ? Airborne(e) : _views.TryGetValue(id, out var v) && v.Air) ? FlyHeight : onGround; // the dead are gone by now, but were drawn last frame
+    static bool Airborne(Entity e) => e.Body == BodyType.Flying && e.Mobile;
+
     /// <summary>Call after all markers for the frame are added.</summary>
     public void EndFrame() { _rings.VisibleInstanceCount = _ring; _cubes.VisibleInstanceCount = _cube; }
 
@@ -326,8 +347,7 @@ public sealed partial class WorldView : Node3D
         foreach (var e in events)
         {
             if (e.Type == EventType.Message || !EventVisible(e.A)) continue;
-            var src = _w.Find(e.Id);
-            float lift = src is { Body: BodyType.Flying, Mobile: true } ? FlyHeight : 0.35f;
+            float lift = LiftOf(e.Id, 0.35f);
             var p = new Vector3(e.A.X, Ground.HeightAt(e.A) + lift, e.A.Y);
             var c = Pal.Shot(e.Damage);
             switch (e.Type)
@@ -336,7 +356,7 @@ public sealed partial class WorldView : Node3D
                 case EventType.Hit: Burst(p, 3, c, 2.2f, 0.25f, 0.07f); break;
                 case EventType.Crit: Burst(p, 12, Pal.White, 3.5f, 0.35f, 0.1f); Burst(p, 6, Pal.Yellow, 2.5f, 0.4f, 0.1f); break;
                 case EventType.Explosion: Burst(p, (int)(6 + e.B.X * 10), c, 1.5f + e.B.X * 2, 0.35f, 0.12f, 3); Burst(p, 4, Pal.Yellow, 1.5f, 0.2f, 0.16f, 0); break;
-                case EventType.Chain: _arcs.Add((p, new(e.B.X, Ground.HeightAt(e.B) + 0.4f, e.B.Y), 0.1f, Pal.LCyan)); break;
+                case EventType.Chain: _arcs.Add((p, new(e.B.X, Ground.HeightAt(e.B) + LiftOf(e.Parent, 0.4f), e.B.Y), 0.1f, Pal.LCyan)); break;
                 case EventType.Death:
                     Burst(p, 26, Pal.Yellow, 3.4f, 0.5f, 0.14f); Burst(p, 18, Pal.Team(e.Team), 2.6f, 0.8f, 0.12f); Burst(p, 8, Pal.White, 1.5f, 0.25f, 0.22f, 0);
                     Shake = Math.Min(2, Shake + 0.5f);

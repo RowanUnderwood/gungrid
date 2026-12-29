@@ -123,6 +123,9 @@ public sealed class Projectile
     public DamageType Type;
     public bool Lob, IgnoreShield, Crit;
     public float LobTotal;
+    /// <summary>For drawing only: where the shot began, how far away its target was, and whether that was a flyer.</summary>
+    public Vector2 From; public float AimDistance; public bool ToAir;
+    public bool FromAir => FromHeight > 5;
     public readonly int[] Hits = new int[8];
     public int HitCount;
 }

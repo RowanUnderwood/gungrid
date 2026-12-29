@@ -226,4 +226,20 @@ public class ThirdPassTests
         }
         finally { Directory.Delete(folder, true); }
     }
+
+    // ---------------------------------------------------------------- drawing aids
+
+    [Theory]
+    [InlineData("body_walk", "body_fly", false, true)]
+    [InlineData("body_fly", "body_walk", true, false)]
+    [InlineData("body_walk", "body_walk", false, false)]
+    public void ShotsRecordWhetherTheyLeaveOrReachAFlyer(string shooter, string target, bool fromAir, bool toAir)
+    {
+        var w = New(arena: true);
+        w.SpawnUnit(0, Plain(shooter), new Vector2(14, 18)); Sturdy(w.SpawnUnit(1, Make.D(4, Make.At(target, 1, 1)), new Vector2(18, 18)));
+        var shots = new HashSet<Projectile>();
+        Run(w, 3, () => shots.UnionWith(w.Projectiles.Where(p => p.Team == 0)));
+        Assert.NotEmpty(shots);
+        Assert.All(shots, p => { Assert.Equal(fromAir, p.FromAir); Assert.Equal(toAir, p.ToAir); Assert.InRange(p.AimDistance, 1, 9); });
+    }
 }

@@ -238,6 +238,7 @@ public sealed partial class World
                 Chain = m.Chain, Pierce = m.Pierce, IgnoreShield = m.IgnoreShield, Lob = m.Def.Lob,
                 FromHeight = e.Body == BodyType.Flying ? 9 : Map.HeightAt(e.Pos),
                 Life = (m.Range + 1.2f) / m.ProjSpeed,
+                From = muzzle, AimDistance = Vector2.Distance(muzzle, lead), ToAir = target.Body == BodyType.Flying && target.Mobile,
             };
             if (p.Lob) { p.Goal = muzzle + dir * Vector2.Distance(muzzle, lead); p.Life = p.LobTotal = Math.Max(0.3f, Vector2.Distance(muzzle, p.Goal) / m.ProjSpeed); }
             Projectiles.Add(p);
@@ -334,7 +335,7 @@ public sealed partial class World
 
     void Explode(Projectile p, Vector2 at, Entity? direct)
     {
-        Events.Add(new(EventType.Explosion, at, new(p.Splash, 0), 0, p.Team, p.Type));
+        Events.Add(new(EventType.Explosion, at, new(p.Splash, 0), direct?.Id ?? 0, p.Team, p.Type));
         foreach (var o in Near(at, p.Splash).ToList())
         {
             if (!Hostile(p.Team, o)) continue;
@@ -346,7 +347,7 @@ public sealed partial class World
     void ChainFrom(Projectile p, Entity from)
     {
         var done = new List<int> { from.Id };
-        var at = from.Pos;
+        var at = from.Pos; int last = from.Id;
         for (int n = 0; n < p.Chain; n++)
         {
             Entity? next = null; float bd = float.MaxValue;
@@ -357,10 +358,10 @@ public sealed partial class World
                 if (d < bd) { bd = d; next = o; }
             }
             if (next == null) return;
-            Events.Add(new(EventType.Chain, at, next.Pos, 0, p.Team, p.Type));
+            Events.Add(new(EventType.Chain, at, next.Pos, last, p.Team, p.Type, Parent: next.Id));
             Strike(p, next, p.Damage * 0.5f, next.Pos);
             done.Add(next.Id);
-            at = next.Pos;
+            at = next.Pos; last = next.Id;
         }
     }
 
