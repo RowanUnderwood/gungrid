@@ -99,6 +99,7 @@ public class WorldTests
         Run(w, 40);
         var f = w.Entities.Single(e => e.Kind == Kind.Factory);
         Assert.True(f.Done);
+        Assert.Equal(1, f.AutoGroup);
         w.Submit(new Command { Type = CommandType.AutoGroup, Team = 0, Units = [f.Id], Arg = 3 });
         w.Submit(new Command { Type = CommandType.Produce, Team = 0, Units = [f.Id], Arg = design });
         Run(w, 20);

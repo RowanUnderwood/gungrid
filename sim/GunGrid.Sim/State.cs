@@ -67,7 +67,9 @@ public sealed class Entity
     public bool Done => BuildLeft <= 0;
     public readonly List<int> Production = []; // design ids; 0 is a worker, -1 the hero
     public float UpgradeLeft, UpgradeTotal;
-    public float Progress; public Vector2? Rally; public int AutoGroup;
+    public float Progress; public Vector2? Rally;
+    /// <summary>Factories: control group for new units, 0 for none. Group 1 is the main army.</summary>
+    public int AutoGroup = 1;
     // Loot
     public Module? Item; public readonly List<Module> Carried = [];
     public Offer?[] Offers = [];

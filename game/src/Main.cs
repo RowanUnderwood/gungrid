@@ -111,7 +111,8 @@ public sealed partial class Main : Node3D
         Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
         Designer.Reset(); Plans.Close(); Hud.Reset();
         if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + new NVec(3, -3);
-        if (My.HeroId != 0) Select([My.HeroId]);
+        _heroGroup = 1;
+        if (My.HeroId != 0) { Group(1).Add(My.HeroId); Select([My.HeroId]); }
         Playing = true;
         if (!arena && (!_args.ContainsKey("scene") || _args.ContainsKey("log"))) _log = new MatchLog(W, LogFolder(), "Player", "AI");
         _wasDesigning = false;
@@ -175,7 +176,11 @@ public sealed partial class Main : Node3D
             if (e.Type == EventType.Message) { if (e.Team == Me) { Hud.Say(e.Text!); if (e.Text!.Contains("not", StringComparison.OrdinalIgnoreCase)) Sfx.Play("error"); } continue; }
             if (e.Type == EventType.Deposit && e.Team == Me) Hud.Say("Banked: " + e.Text);
             if (e.Type == EventType.Pickup && e.Team == Me) Hud.Say("Picked up " + e.Text);
-            if (e.Type == EventType.Produced && W.Find(e.Id) is { BornGroup: > 0 } u && u.Team == Me) Group(u.BornGroup).Add(u.Id);
+            if (e.Type == EventType.Produced && W.Find(e.Id) is { } u && u.Team == Me)
+            {
+                if (u.Kind == Kind.Hero) { if (_heroGroup > 0) Group(_heroGroup).Add(u.Id); }
+                else if (u.BornGroup > 0) Group(u.BornGroup).Add(u.Id);
+            }
             // A copy joins every control group its original is in.
             if (e.Type == EventType.Produced && e.Parent != 0 && e.Team == Me) foreach (var g in Groups.Values) if (g.Contains(e.Parent)) g.Add(e.Id);
             if (!View.EventVisible(e.A)) continue;
@@ -201,6 +206,21 @@ public sealed partial class Main : Node3D
         if (idle.Count == 0) { Hud.Say("No idle workers"); return; }
         if (Sel.SetEquals(idle.Select(e => e.Id))) Centre(idle.Take(1)); // again: go there
         Select(idle.Select(e => e.Id));
+    }
+
+    int _heroGroup = 1; // the hero has a new id after every return
+
+    /// <summary>
+    /// Puts units into a control group. Group 1 is the main army, which new units and the hero join on their own: units leave it
+    /// for another group, and leave the others when they come back, so that an order to the army does not call off a raid.
+    /// </summary>
+    public void Assign(IEnumerable<int> units, int n, bool add)
+    {
+        int[] ids = [.. units];
+        if (!add) Group(n).Clear();
+        Group(n).UnionWith(ids);
+        foreach (var (k, g) in Groups) if (k != n && (n == 1 || k == 1)) g.ExceptWith(ids);
+        if (My.HeroId != 0) _heroGroup = Groups.Where(g => g.Value.Contains(My.HeroId)).Select(g => g.Key).DefaultIfEmpty(0).Min();
     }
 
     public HashSet<int> Group(int n) { if (!Groups.TryGetValue(n, out var g)) Groups[n] = g = []; return g; }
@@ -342,7 +362,8 @@ public sealed partial class Main : Node3D
                     if (!b.ShiftPressed) Cursor = Mode.None;
                     return;
                 case Mode.Spawn when SpawnDesign != null:
-                    W.SpawnUnit(SpawnTeam, SpawnDesign, ground, SpawnTeam == 0 ? -0.78f : 2.3f);
+                    var spawned = W.SpawnUnit(SpawnTeam, SpawnDesign, ground, SpawnTeam == 0 ? -0.78f : 2.3f);
+                    if (SpawnTeam == Me) Group(1).Add(spawned.Id);
                     Sfx.Play("place");
                     if (!b.ShiftPressed) Cursor = Mode.None;
                     return;
@@ -438,8 +459,7 @@ public sealed partial class Main : Node3D
         if (key is >= Key.Key0 and <= Key.Key9)
         {
             int n = key == Key.Key0 ? 10 : (int)(key - Key.Key0);
-            if (k.CtrlPressed) { Groups[n] = [.. Sel]; return; }
-            if (k.ShiftPressed) { Group(n).UnionWith(Sel); return; }
+            if (k.CtrlPressed || k.ShiftPressed) { Assign(Selected.Where(e => e.Team == Me).Select(e => e.Id), n, k.ShiftPressed); return; }
             Group(n).RemoveWhere(id => W.Find(id) == null);
             if (Group(n).Count == 0) return;
             bool twice = _lastGroup == n && Time.GetTicksMsec() - _lastGroupAt < 350;
@@ -756,6 +776,9 @@ public sealed partial class Main : Node3D
         Check("click on ground deselects", Sel.Count == 0);
         Press(Key.Key3); yield return 0;
         Check("control group recalled", Sel.Count == 1);
+        Check("a unit in group 3 has left group 1", Group(1).Count == 0);
+        Press(Key.Key1, ctrl: true); yield return 0;
+        Check("and leaves group 3 when it comes back", Group(1).Count == 1 && Group(3).Count == 0);
         foreach (var _ in Click(new(200, 200), MouseButton.Right)) yield return 0;
         Check("right-click moves", Selected.First().Order.Type == OrderType.Move);
         Press(Key.A); yield return 0;
@@ -764,6 +787,7 @@ public sealed partial class Main : Node3D
         Check("attack-move given", Selected.First().Order.Type == OrderType.AttackMove && Cursor == Mode.None);
 
         Start(false); yield return 0;
+        Check("the hero starts in group 1", Group(1).SetEquals([My.HeroId]));
         var worker = W.Entities.First(e => e.Kind == Kind.Worker && e.Team == 0);
         Select([worker.Id]); yield return 0;
         Press(Key.Q); yield return 0;
@@ -825,6 +849,8 @@ public sealed partial class Main : Node3D
         hero.Hp = 0; Advance(); Select([My.BaseId]); yield return 0;
         Press(Key.Q); Press(Key.E); yield return 0; yield return 0; yield return 0;
         Check("hero waits behind the worker", W.Find(My.BaseId)!.Production.SequenceEqual([0, World.HeroJob]));
+        for (int i = 0; i < 90 * World.TicksPerSecond && My.HeroId == 0; i++) Advance();
+        Check("the hero returns to group 1", My.HeroId != 0 && Group(1).Contains(My.HeroId));
 
         Module Part(string id) => W.Give(My, id, 5);
         Placement Put(string id, int x, int y) => new(Part(id), x, y, 0);

@@ -279,7 +279,7 @@ public sealed class Hud(Main m)
                 Add(Slots[i++], Short(d), $"{d.Name} ({d.GridSize}x{d.GridSize} {d.Body})\n{Price(d.Stats.Carbon, d.Stats.Silicon)}, cap {d.Stats.Cap}, {d.Stats.BuildSeconds / World.FactorySpeed(mine.Max(e => e.Tier)):0} seconds\nQueued where it finishes first", () => m.Send(new() { Type = CommandType.Produce, Units = ids, Arg = d.Id }),
                     d.GridSize <= best && t.Carbon >= d.Stats.Carbon && t.Silicon >= d.Stats.Silicon, c: Pal.LCyan);
             int g = mine[0].AutoGroup;
-            Add(Key.Z, g == 0 ? "GRP -" : $"GRP {g}", "New units join this control group. Click to change.", () => m.Send(new() { Type = CommandType.AutoGroup, Units = ids, Arg = (g + 1) % 10 }), on: g > 0);
+            Add(Key.Z, g == 0 ? "GRP -" : $"GRP {g}", "New units join this control group. Click to change. Group 1 is the main army; -: none.", () => m.Send(new() { Type = CommandType.AutoGroup, Units = ids, Arg = (g + 1) % 10 }), on: g > 0);
             Add(Key.X, "UNDO", "Cancel the last queued unit and get the cost back", () => { var f = mine.MaxBy(e => e.Production.Count)!; m.Send(new() { Type = CommandType.CancelQueue, Units = [f.Id], Arg = f.Production.Count - 1 }); }, mine.Any(e => e.Production.Count > 0));
             Add(Key.C, "NEW", "Design a new unit (G)", () => m.Designer.Open(0), c: Pal.Yellow);
             if (mine.Any(e => e.UpgradeLeft > 0))
