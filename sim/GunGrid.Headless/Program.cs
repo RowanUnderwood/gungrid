@@ -32,7 +32,7 @@ if (mode == "replay")
     float Option(string name, float fallback) { int i = Array.IndexOf(args, name); return i > 0 && i + 1 < args.Length ? float.Parse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture) : fallback; }
     float from = Option("--from", -1), to = Option("--to", from + 60), step = Option("--step", 5);
     if (r.Rules != MatchLog.Rules) Console.WriteLine($"WARNING: recorded with rules {r.Rules}, this build has {MatchLog.Rules}. The match may play out differently.");
-    var w = new World(new() { Seed = r.Seed });
+    var w = new World(r.Options);
     var log = new MatchLog(w, null, r.Players[0], r.Players[1]);
     bool Inside() => from >= 0 && w.Seconds >= from && w.Seconds <= to;
     string Name(Entity e) => e.Kind == Kind.Unit || e.Kind == Kind.Turret ? e.Design!.Name : e.Kind.ToString();

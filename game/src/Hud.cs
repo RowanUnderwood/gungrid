@@ -45,7 +45,7 @@ public sealed class Hud(Main m)
         if (m.W.Options.Arena) ArenaPanel(ui);
         else if (m.ShopOpen) Shop(ui);
         if (m.Cursor != Main.Mode.None)
-            ui.Text(ui.Mouse.X + 10, ui.Mouse.Y + 6, m.Cursor switch { Main.Mode.AttackMove => "ATTACK", Main.Mode.Spawn => "SPAWN", _ => m.PlaceWhy ?? Title(m.PlaceWhat) + " (Shift: more)" }, m.Cursor == Main.Mode.AttackMove || m.Cursor == Main.Mode.Place && m.PlaceWhy != null ? Pal.LRed : Pal.LGreen);
+            ui.Text(ui.Mouse.X + 10, ui.Mouse.Y + 6, m.Cursor switch { Main.Mode.AttackMove => "ATTACK", Main.Mode.Spawn => "SPAWN", Main.Mode.Sneak => "SNEAK", _ => m.PlaceWhy ?? Title(m.PlaceWhat) + " (Shift: more)" }, m.Cursor == Main.Mode.AttackMove || m.Cursor == Main.Mode.Place && m.PlaceWhy != null ? Pal.LRed : Pal.LGreen);
     }
 
     string HeroNews(Team t)
@@ -176,7 +176,7 @@ public sealed class Hud(Main m)
         {
             var d = s.Design.Stats; float k = s.DamageMul * (s.Locked ? World.LockDamage : 1);
             ui.Text(x, y + 18, $"DPS F{d.DisplayDps(0) * k:0} R{d.DisplayDps(1) * k:0} B{d.DisplayDps(2) * k:0} L{d.DisplayDps(3) * k:0}" + (s.Mounts.Any(g => g.Omni) ? $" +{s.Mounts.Where(g => g.Omni).Sum(g => g.Dps) * s.DamageMul:0} all round" : "") + (s.Mounts.Length > 0 ? $"  Range {s.Mounts.Max(g => g.Range):0.#}" : ""), Pal.Grey);
-            ui.Text(x, y + 28, $"Speed {s.Speed:0.0}  Cap {s.Cap}" + (s.Locked ? "  LOCKED" : s.LockProgress > 0 ? "  Locking" : "") + (d.Stealth ? "  Cloak" : "") + (d.DetectRange > 0 ? "  Detector" : "") + (s.ReplicateSeconds > 0 ? $"  Copy {s.ReplicateTimer:0}s" : ""), Pal.Grey);
+            ui.Text(x, y + 28, $"Speed {s.Speed:0.0}  Cap {s.Cap}" + (s.Locked ? "  LOCKED" : s.LockProgress > 0 ? "  Locking" : "") + (s.Order.Type == OrderType.Sneak ? s.Order.Arrived ? "  In ambush" : "  Sneaking" : "") + (d.Stealth ? "  Cloak" : "") + (d.DetectRange > 0 ? "  Detector" : "") + (s.ReplicateSeconds > 0 ? $"  Copy {s.ReplicateTimer:0}s" : ""), Pal.Grey);
             if (s.Kind == Kind.Hero) ui.Text(x, y + 38, $"Hero: health x{m.W.Teams[s.Team].HeroHp:0.0} damage x{m.W.Teams[s.Team].HeroDamage:0.0}", Pal.Grey);
             if (s.Carried.Count > 0) ui.Text(x, y + 48, Ui.Wrap("Carrying " + string.Join(", ", s.Carried.Select(c => c.Def.Name)) + ". Return to base.", (int)(w / 6)), Pal.Yellow);
         }
@@ -244,8 +244,14 @@ public sealed class Hud(Main m)
             Add(Key.S, "STOP", "Stop", () => m.Send(new() { Type = CommandType.Stop, Units = ids }));
             Add(Key.D, "HOLD", "Hold position and fire", () => m.Send(new() { Type = CommandType.Hold, Units = ids }));
         }
-        if (mine.Any(e => e.Kind is Kind.Hero or Kind.Unit) && mine.Any(e => e.Kind == Kind.Hero || e.Carried.Count > 0))
-            Add(Key.R, "RETRN", "Take carried modules back to the main base", () => m.Send(new() { Type = CommandType.Return, Units = ids }), mine.Any(e => e.Carried.Count > 0), c: Pal.Yellow);
+        if (mine.Any(e => e.Mobile))
+            Add(Key.R, "RETRN", "Fall back to the nearest base or depot. Units with modules bring them to the main base.", () => m.Send(new() { Type = CommandType.Return, Units = ids }), c: Pal.Yellow);
+        if (mine.Any(e => e.Mobile && e.Stealth))
+        {
+            int open = mine.Count(e => e.Mobile && !e.Stealth);
+            Add(Key.Q, "SNEAK", $"Move together without firing, so cloaks hold, and wait there in ambush. The first volley out of the cloak does +{(World.AmbushDamage - 1) * 100:0}% damage. Detectors spoil both." + (open > 0 ? $"\nWarning: {open} of these have no cloak." : ""),
+                () => m.Cursor = Main.Mode.Sneak, on: m.Cursor == Main.Mode.Sneak, c: Pal.LCyan);
+        }
         if (mine.Any(e => e.CanLock))
         {
             bool locked = mine.Where(e => e.CanLock).All(e => e.LockWanted);

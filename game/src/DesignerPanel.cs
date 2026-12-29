@@ -19,20 +19,62 @@ public sealed class DesignerPanel(Main m)
 
     int MaxGrid => m.W.Options.Arena ? 8 : Math.Max(4, m.W.Entities.Where(e => e.Team == m.Me && e.Kind == Kind.Factory && e.Done).Select(e => World.GridForTier(e.Tier)).DefaultIfEmpty(4).Max());
 
+    // Unsaved work is kept per design until it is saved, reverted or the match ends.
+    sealed record Draft(int Grid, string Name, List<Placement> Parts);
+    readonly Dictionary<int, Draft> _drafts = [];
+    bool _loaded;
+    Design? _base;          // the saved version the draft started from
+    Placement? _heldFrom;   // where the held module was picked up on the grid
+
+    Design? SavedVersion => _editing == -1 ? m.My.HeroDesign : m.My.Designs.GetValueOrDefault(_editing);
+    /// <summary>Whether the design on screen differs from its saved version.</summary>
+    public bool Dirty => _base == null ? _draft.Count > 0 : _grid != _base.GridSize || _draft.Count != _base.Placements.Count || _draft.Except(_base.Placements).Any();
+
     public void Open(int? edit = null)
     {
         IsOpen = true; m.ShopOpen = false; m.Cursor = Main.Mode.None;
-        if (edit != null || _editing > 0 && !m.My.Designs.ContainsKey(_editing) || _draft.Count == 0) Load(edit ?? (m.My.Designs.Count > 0 ? m.My.Designs.Keys.Last() : 0));
+        int last = m.My.Designs.Count > 0 ? m.My.Designs.Keys.Last() : 0;
+        if (_loaded && _editing > 0 && SavedVersion == null) _loaded = false;
+        int want = edit ?? (_loaded ? _editing : last);
+        if (!_loaded || want != _editing || !Dirty) Load(want);
     }
 
-    public void Close() { IsOpen = false; _held = null; }
+    public void Close() { PutBack(); IsOpen = false; }
+
+    /// <summary>Forgets everything. Module ids mean other modules in the next match.</summary>
+    public void Reset() { IsOpen = _loaded = false; _editing = _scroll = 0; _filter = -1; _base = null; _held = null; _heldFrom = null; _draft.Clear(); _drafts.Clear(); }
+
+    /// <summary>A module picked up from the grid returns to its place when the panel closes or changes design.</summary>
+    void PutBack()
+    {
+        if (_held != null && _heldFrom is { } p && p.Cells().All(c => c.X < _grid && c.Y < _grid && !_draft.Any(q => q.Cells().Contains(c)))) _draft.Add(p);
+        _held = null; _heldFrom = null;
+    }
 
     void Load(int id)
     {
-        _editing = id; _held = null; _draft.Clear();
-        var d = id == -1 ? m.My.HeroDesign : m.My.Designs.GetValueOrDefault(id);
-        if (d == null) { _editing = 0; _grid = MaxGrid; _name = ""; return; }
-        _grid = d.GridSize; _name = d.Name; _draft.AddRange(d.Placements);
+        if (_loaded)
+        {
+            PutBack();
+            if (Dirty) _drafts[_editing] = new(_grid, _name, [.. _draft]); else _drafts.Remove(_editing);
+        }
+        _editing = id; _base = SavedVersion; _loaded = true; _held = null; _heldFrom = null; _draft.Clear();
+        if (_base == null) _editing = 0;
+        if (_drafts.Remove(_editing, out var kept)) { _grid = kept.Grid; _name = kept.Name; _draft.AddRange(kept.Parts); }
+        else if (_base == null) { _grid = MaxGrid; _name = ""; }
+        else { _grid = _base.GridSize; _name = _base.Name; _draft.AddRange(_base.Placements); }
+        DropMissing();
+    }
+
+    /// <summary>Back to the saved version.</summary>
+    void Discard() { _drafts.Remove(_editing); _loaded = false; _draft.Clear(); _held = null; _heldFrom = null; }
+
+    /// <summary>Takes modules out of the draft that were sold or went into another design meanwhile.</summary>
+    bool DropMissing()
+    {
+        int n = _draft.RemoveAll(p => p.Def.Id != "body_hero" && !(m.My.Modules.TryGetValue(p.Module.Uid, out var o) && (o.State == ModuleState.Pool || (o.DesignId == _editing && _editing != 0))));
+        if (n > 0) m.Hud.Say(n == 1 ? "A module of this draft was sold or used elsewhere" : $"{n} modules of this draft were sold or used elsewhere");
+        return n > 0;
     }
 
     List<Module> Available()
@@ -48,26 +90,29 @@ public sealed class DesignerPanel(Main m)
         switch (k)
         {
             case Key.R: _rot = (_rot + 1) % 4; return true;
-            case Key.Escape: if (_held != null) _held = null; else Close(); return true;
+            case Key.Escape: if (_held != null) { _held = null; _heldFrom = null; } else Close(); return true;
             case Key.G: Close(); return true;
             case Key.Enter: Save(); return true;
-            case Key.Delete or Key.Backspace: _held = null; return true;
+            case Key.Delete or Key.Backspace: _held = null; _heldFrom = null; return true;
             case Key.T or Key.P or Key.Space: return false;
         }
         return true;
     }
 
-    void Save(bool asNew = false)
+    void Save()
     {
+        PutBack();
+        if (DropMissing()) { m.Sfx.Play("error"); return; }
+        if (_editing == 0 && m.My.Designs.Count >= World.MaxDesigns) { m.Hud.Say("Design slots are full: scrap one first"); m.Sfx.Play("error"); return; }
         var d = new Design(_grid, _draft, _name);
         if (!d.Valid) { m.Hud.Say(d.Error!); m.Sfx.Play("error"); return; }
         var layout = _draft.Where(p => p.Def.Id != "body_hero").Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot)).ToArray();
         if (_editing == -1) m.Send(new() { Type = CommandType.EquipHero, Layout = layout });
-        else m.Send(new() { Type = CommandType.SaveDesign, Arg = asNew ? 0 : _editing, Grid = _grid, Text = _name.Length > 0 ? _name : AutoName(d), Layout = layout });
+        else m.Send(new() { Type = CommandType.SaveDesign, Arg = _editing, Grid = _grid, Text = _name.Length > 0 ? _name : AutoName(d), Layout = layout });
         m.Sfx.Play("built");
         m.Hud.Say(_editing == -1 ? "Hero equipped" : "Design saved. Build it from a factory.");
         if (d.Body == BodyType.Structure) m.Hud.Say("Turret saved. A worker can build it.");
-        _draft.Clear();
+        Discard();
         Close();
     }
 
@@ -84,6 +129,9 @@ public sealed class DesignerPanel(Main m)
     {
         if (!IsOpen) return;
         var team = m.My;
+        // A save or equip order was carried out since this was loaded.
+        if (SavedVersion != _base) { bool dirty = Dirty; if (_editing > 0 && SavedVersion == null) { Discard(); Load(0); } else if (dirty) _base = SavedVersion; else { Discard(); Load(_editing); } }
+        DropMissing();
         var panel = new Rect2(4, 15, ui.Size.X - 8, ui.Size.Y - 15 - 79);
         ui.Panel(panel, Pal.LCyan);
         float x = panel.Position.X + 6, y = panel.Position.Y + 4;
@@ -91,10 +139,12 @@ public sealed class DesignerPanel(Main m)
         // Tabs
         float tx = x;
         bool Tab(string s, bool on, string tip, Color c) { float w = s.Length * 6 + 8; var hit = ui.Button(new(tx, y, w, 13), s, on: on, tip: tip, colour: c); tx += w + 2; return hit; }
-        if (!m.W.Options.Arena && Tab("HERO", _editing == -1, "Hero equipment", Pal.Yellow)) Load(-1);
-        foreach (var t in team.Designs.Values.ToList()) if (Tab(t.Name[..Math.Min(8, t.Name.Length)], _editing == t.Id, $"{t.Name} ({t.GridSize}x{t.GridSize})", t.Body == BodyType.Structure ? Pal.LGreen : Pal.White)) Load(t.Id);
-        if (Tab("+ NEW", _editing == 0, "Start a new design", Pal.LCyan)) Load(0);
+        if (!m.W.Options.Arena && Tab("HERO" + Star(-1), _editing == -1, "Hero equipment", Pal.Yellow)) Load(-1);
+        foreach (var t in team.Designs.Values.ToList()) if (Tab(t.Name[..Math.Min(8, t.Name.Length)] + Star(t.Id), _editing == t.Id, $"{t.Name} ({t.GridSize}x{t.GridSize})" + (Star(t.Id) != "" ? "\nUnsaved changes" : ""), t.Body == BodyType.Structure ? Pal.LGreen : Pal.White)) Load(t.Id);
+        if (Tab("+ NEW" + Star(0), _editing == 0, "Start a new design", Pal.LCyan)) Load(0);
         if (ui.Button(new(panel.End.X - 16, y, 13, 13), "X", tip: "Close (G or Esc)")) { Close(); return; }
+
+        string Star(int id) => (id == _editing ? Dirty : _drafts.ContainsKey(id)) ? "*" : "";
 
         // Grid
         const float area = 192;
@@ -102,29 +152,11 @@ public sealed class DesignerPanel(Main m)
         var d = new Design(_grid, _draft);
         var over = new Cell((int)MathF.Floor((ui.Mouse.X - gx) / cs), (int)MathF.Floor((ui.Mouse.Y - gy) / cs));
         bool inGrid = over.X >= 0 && over.Y >= 0 && over.X < _grid && over.Y < _grid;
-        for (int j = 0; j < _grid; j++) for (int i = 0; i < _grid; i++) ui.Box(new(gx + i * cs, gy + j * cs, cs, cs), new Color(0.2f, 0.2f, 0.2f));
-        ui.Text(gx + area / 2 - 15, gy - 11, "FRONT", Pal.Grey);
-
-        int hover = inGrid ? _draft.FindIndex(p => p.Cells().Contains(over)) : -1;
-        // Everything sharing a connector group with the hovered part is outlined: that is what passives reach.
-        var linked = new HashSet<int>();
-        if (hover >= 0 && d.Stats.Groups.Length == _draft.Count)
-            for (int i = 0; i < _draft.Count; i++) if (d.Stats.Groups[i].Intersect(d.Stats.Groups[hover]).Any()) linked.Add(i);
-        var joined = Design.Joins(_draft).Select(j => j.port).ToHashSet();
-        for (int i = 0; i < _draft.Count; i++) DrawPlaced(ui, _draft[i], gx, gy, cs, linked.Contains(i) && _held == null, joined: joined);
-        for (int i = 0; i < 4 && d.Stats.Mounts.Length > 0; i++)
-        {
-            float v = d.Stats.DisplayDps(i);
-            if (v <= 0) continue;
-            string s = $"{v:0}";
-            var at = i switch { 0 => new Vector2(gx + area - 24, gy - 11), 1 => new(gx + area + 3, gy + area / 2 - 4), 2 => new(gx + area / 2 - 9, gy + area + 3), _ => new Vector2(gx - 1 - s.Length * 6, gy + area / 2 - 4) };
-            ui.Text(at.X, at.Y, s, Pal.LRed);
-        }
-
+        int hover = DrawLayout(ui, d, gx, gy, area, _held == null);
         if (_held != null)
         {
             if (ui.Wheel != 0) _rot = (_rot + (ui.Wheel > 0 ? 1 : 3)) % 4;
-            if (ui.RightPressed) { _held = null; ui.Consume(); }
+            if (ui.RightPressed) { _held = null; _heldFrom = null; ui.Consume(); }
             else
             {
                 var ghost = new Placement(_held, 0, 0, _rot);
@@ -147,17 +179,16 @@ public sealed class DesignerPanel(Main m)
                 if (ui.Pressed && inGrid)
                 {
                     ui.Consume();
-                    if (ok) { _draft.Add(ghost); _held = null; m.Sfx.Play("place"); } else m.Sfx.Play("error");
+                    if (ok) { _draft.Add(ghost); _held = null; _heldFrom = null; m.Sfx.Play("place"); } else m.Sfx.Play("error");
                 }
             }
         }
         else if (hover >= 0)
         {
             var p = _draft[hover];
-            var gun = d.Stats.Mounts.FirstOrDefault(g => g.Placement == hover);
-            ui.Tip($"{p.Def.Name}\n{Describe(p.Module)}" + (gun != null ? $"\nHere, with its passives: DPS {gun.Dps:0}, range {gun.Range:0.#}" : ""));
+            PartTip(ui, d, hover);
             bool frame = p.Def.Id == "body_hero";
-            if (ui.Pressed && !frame) { ui.Consume(); _held = p.Module; _rot = p.Rot; _draft.RemoveAt(hover); m.Sfx.Play("click"); }
+            if (ui.Pressed && !frame) { ui.Consume(); _held = p.Module; _heldFrom = p; _rot = p.Rot; _draft.RemoveAt(hover); m.Sfx.Play("click"); }
             else if (ui.RightPressed && !frame) { ui.Consume(); _draft.RemoveAt(hover); m.Sfx.Play("click"); }
         }
 
@@ -167,9 +198,6 @@ public sealed class DesignerPanel(Main m)
 
     void Stats(Ui ui, Design d, float x, float y)
     {
-        var s = d.Stats; bool any = _draft.Any(p => p.Def.Kind == ModuleKind.Body);
-        int row = 0;
-        void Line(string a, string b, Color? c = null) { ui.Text(x, y + row * 10, a, Pal.Grey); ui.Text(x + 54, y + row++ * 10, b, c ?? Pal.White); }
         if (_editing != -1)
         {
             ui.Text(x, y + 2, "GRID", Pal.Grey);
@@ -180,27 +208,73 @@ public sealed class DesignerPanel(Main m)
             }
             y += 18;
         }
+        Figures(ui, d, x, y, _editing != -1, m.My);
+        string? idle = d.Valid ? d.Idle().FirstOrDefault() : null;
+        ui.Text(x, y + 102, Ui.Wrap(_draft.Count == 0 ? "Pick a body to start" : d.Error ?? idle ?? "Ready", 21), !d.Valid ? Pal.LRed : idle != null ? Pal.Yellow : Pal.LGreen);
+
+        float by = y + 128;
+        if (ui.Button(new(x, by, 62, 15), "SAVE", d.Valid, tip: "Save (Enter). Units already built keep the old design.", colour: Pal.LGreen)) { Save(); return; }
+        if (ui.Button(new(x + 64, by, 62, 15), "AUTO", tip: "Fill the grid with a good layout from the modules you have")) Auto();
+        if (ui.Button(new(x, by + 17, 62, 15), "CLEAR", _draft.Count > 0)) { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; _heldFrom = null; }
+        if (_editing > 0 && ui.Button(new(x + 64, by + 17, 62, 15), "SCRAP", tip: "Dismantle this design. Its modules return at once; units already built stay.", colour: Pal.LRed)) { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Discard(); Load(0); return; }
+        if (_editing != 0 && ui.Button(new(x, by + 34, 62, 15), "REVERT", Dirty, tip: "Drop the unsaved changes and go back to the saved version")) { int id = _editing; Discard(); Load(id); return; }
+        ui.Text(x, by + 54, m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)", m.SlowMo ? Pal.LGreen : Pal.Dark);
+        ui.Text(x, by + 64, "R/wheel: rotate", Pal.Dark);
+    }
+
+    // ---------------------------------------------------------------- shared with the plan viewer
+
+    /// <summary>A design on its grid, with the damage to each side. Returns the part under the pointer, or -1.</summary>
+    /// <param name="link">Outline everything that shares a connector group with the part under the pointer: that is what passives reach.</param>
+    public static int DrawLayout(Ui ui, Design d, float gx, float gy, float area, bool link)
+    {
+        int n = d.GridSize; float cs = area / n;
+        for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) ui.Box(new(gx + i * cs, gy + j * cs, cs, cs), new Color(0.2f, 0.2f, 0.2f));
+        ui.Text(gx + area / 2 - 15, gy - 11, "FRONT", Pal.Grey);
+        var over = new Cell((int)MathF.Floor((ui.Mouse.X - gx) / cs), (int)MathF.Floor((ui.Mouse.Y - gy) / cs));
+        int hover = -1;
+        for (int i = 0; i < d.Placements.Count; i++) if (d.Placements[i].Cells().Contains(over)) hover = i;
+        var groups = d.Stats.Groups;
+        var joined = Design.Joins(d.Placements).Select(j => j.port).ToHashSet();
+        for (int i = 0; i < d.Placements.Count; i++)
+            DrawPlaced(ui, d.Placements[i], gx, gy, cs, link && hover >= 0 && groups.Length == d.Placements.Count && groups[i].Intersect(groups[hover]).Any(), joined: joined);
+        for (int i = 0; i < 4 && d.Stats.Mounts.Length > 0; i++)
+        {
+            float v = d.Stats.DisplayDps(i);
+            if (v <= 0) continue;
+            string s = $"{v:0}";
+            var at = i switch { 0 => new Vector2(gx + area - 24, gy - 11), 1 => new(gx + area + 3, gy + area / 2 - 4), 2 => new(gx + area / 2 - 9, gy + area + 3), _ => new Vector2(gx - 1 - s.Length * 6, gy + area / 2 - 4) };
+            ui.Text(at.X, at.Y, s, Pal.LRed);
+        }
+        return hover;
+    }
+
+    public static void PartTip(Ui ui, Design d, int part)
+    {
+        var p = d.Placements[part];
+        var gun = d.Stats.Mounts.FirstOrDefault(g => g.Placement == part);
+        ui.Tip($"{p.Def.Name}\n{Describe(p.Module)}" + (gun != null ? $"\nHere, with its passives: DPS {gun.Dps:0}, range {gun.Range:0.#}" : ""));
+    }
+
+    /// <summary>The figures of a design as a column of text. Returns the number of rows.</summary>
+    /// <param name="purse">Marks the cost when this team cannot afford it.</param>
+    public static int Figures(Ui ui, Design d, float x, float y, bool cost, Team? purse = null)
+    {
+        var s = d.Stats; bool any = d.Placements.Any(p => p.Def.Kind == ModuleKind.Body);
+        int row = 0;
+        void Line(string a, string b, Color? c = null) { ui.Text(x, y + row * 10, a, Pal.Grey); ui.Text(x + 54, y + row++ * 10, b, c ?? Pal.White); }
         Line("Body", any ? s.Body.ToString() : "none", any ? Pal.LCyan : Pal.LRed);
         Line("Health", $"{s.MaxHp:0}" + (s.MaxShield > 0 ? $" +{s.MaxShield:0}" : ""));
         Line("Speed", $"{s.Speed:0.0} turn {s.TurnRate:0.0}");
         Line("Weight", s.WeightLimit > 0 ? $"{s.Weight:0.#}/{s.WeightLimit:0}" : $"{s.Weight:0.#}", s.WeightLimit > 0 && s.Weight > s.WeightLimit ? Pal.LRed : null);
-        if (_editing != -1) { Line("Cost", $"{s.Carbon}C {s.Silicon}Si", s.Carbon > m.My.Carbon || s.Silicon > m.My.Silicon ? Pal.Yellow : null); Line("Cap", $"{s.Cap} time {s.BuildSeconds:0}s"); }
+        if (cost) { Line("Cost", $"{s.Carbon}C {s.Silicon}Si", purse != null && (s.Carbon > purse.Carbon || s.Silicon > purse.Silicon) ? Pal.Yellow : null); Line("Cap", $"{s.Cap} time {s.BuildSeconds:0}s"); }
         // Guns by type and range, with passives applied.
         var guns = s.Mounts.GroupBy(g => (g.Def.DamageType, MathF.Round(g.Range, 1))).ToList();
         for (int i = 0; i < Math.Min(guns.Count, 3); i++)
             ui.Text(x, y + row++ * 10, i == 2 && guns.Count > 3 ? $"and {guns.Count - 2} more kinds" : $"{guns[i].Count()}x{Code(guns[i].First().Def)} {guns[i].Sum(g => g.Dps):0}dps rng {guns[i].Key.Item2:0.#}", Pal.Shot(guns[i].Key.DamageType));
         string extra = string.Join(" ", new[] { s.Stealth ? "Cloak" : "", s.DetectRange > 0 ? "Detector" : "", s.ReplicateSeconds > 0 ? "Copies" : "", s.Anchor ? "Anchor" : "", s.SightBonus > 0 ? $"Sight+{s.SightBonus:0}" : "" }.Where(e => e != ""));
         if (extra != "") ui.Text(x, y + row++ * 10, extra, Pal.LGreen);
-        string? idle = d.Valid ? d.Idle().FirstOrDefault() : null;
-        ui.Text(x, y + 102, Ui.Wrap(_draft.Count == 0 ? "Pick a body to start" : d.Error ?? idle ?? "Ready", 21), !d.Valid ? Pal.LRed : idle != null ? Pal.Yellow : Pal.LGreen);
-
-        float by = y + 128;
-        if (ui.Button(new(x, by, 62, 15), "SAVE", d.Valid, tip: "Save (Enter). Changing a design needs 10 seconds before removed modules can be used again.", colour: Pal.LGreen)) { Save(); return; }
-        if (ui.Button(new(x + 64, by, 62, 15), "AUTO", tip: "Fill the grid with a good layout from the modules you have")) Auto();
-        if (ui.Button(new(x, by + 17, 62, 15), "CLEAR", _draft.Count > 0)) { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; }
-        if (_editing > 0 && ui.Button(new(x + 64, by + 17, 62, 15), "SCRAP", tip: "Dismantle this design. Its modules return after 10 seconds; units already built stay.", colour: Pal.LRed)) { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Load(0); }
-        ui.Text(x, by + 37, m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)", m.SlowMo ? Pal.LGreen : Pal.Dark);
-        ui.Text(x, by + 47, "R/wheel: rotate", Pal.Dark);
+        return row;
     }
 
     /// <summary>Picks up a module, for pictures.</summary>
@@ -219,7 +293,7 @@ public sealed class DesignerPanel(Main m)
             if (b != null && DesignSearch.Score(new Design(_grid, b)) is var v && v > score) { score = v; best = b; }
         }
         if (best == null) { m.Hud.Say("Not enough modules for a design"); m.Sfx.Play("error"); return; }
-        _draft.Clear(); _draft.AddRange(best); _held = null;
+        _draft.Clear(); _draft.AddRange(best); _held = null; _heldFrom = null;
     }
 
     void Pool(Ui ui, float x, float y, float right, float bottom)
@@ -236,11 +310,10 @@ public sealed class DesignerPanel(Main m)
             if (k >= list.Count) break;
             var r = new Rect2(x + i % per * s, y + 15 + i / per * s, s - 2, s - 2);
             var mod = list[k];
-            if (ui.Button(r, "", tip: $"{mod.Def.Name}\n{Describe(mod)}")) { _held = mod; _rot = 0; }
+            if (ui.Button(r, "", tip: $"{mod.Def.Name}\n{Describe(mod)}")) { _held = mod; _heldFrom = null; _rot = 0; }
             Icon(ui, mod, r);
         }
-        int cooling = m.My.Modules.Values.Count(o => o.State == ModuleState.Retooling);
-        ui.Text(x, bottom - 9, $"{list.Count} available" + (cooling > 0 ? $", {cooling} retooling" : ""), Pal.Grey);
+        ui.Text(x, bottom - 9, $"{list.Count} available", Pal.Grey);
     }
 
     // ---------------------------------------------------------------- module pictures

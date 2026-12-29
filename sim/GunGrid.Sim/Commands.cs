@@ -5,7 +5,7 @@ namespace GunGrid.Sim;
 public enum CommandType
 {
     Move, AttackMove, Attack, Stop, Hold, Gather, Build, TrainWorker, Produce, CancelQueue,
-    SaveDesign, Dismantle, EquipHero, Resurrect, Rally, AutoGroup, Pickup, OpenChest, Buy, Sell, Upgrade, Lock, Return,
+    SaveDesign, Dismantle, EquipHero, Resurrect, Rally, AutoGroup, Pickup, OpenChest, Buy, Sell, Upgrade, Lock, Return, Sneak, Surrender,
 }
 
 /// <summary>One module in a submitted layout, referring to an owned module by uid.</summary>

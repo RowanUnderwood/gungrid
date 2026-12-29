@@ -4,7 +4,7 @@
 
 | Request | Effect |
 |---|---|
-| `{"op":"reset","seed":1,"arena":false,"bots":[1]}` | New game. `bots` lists the teams played by the built-in AI. Replies with the map's known locations |
+| `{"op":"reset","seed":1,"arena":false,"bots":[1],"boost":[1,1]}` | New game. `bots` lists the teams played by the built-in AI, `boost` is a damage factor for each side. Replies with the map's known locations |
 | `{"op":"observe","team":0}` | Everything that team can see |
 | `{"op":"command","team":0,"commands":[...]}` | Queue commands for the next tick |
 | `{"op":"step","team":0,"n":30}` | Advance `n` ticks (30 per second). Returns messages shown to that team |
@@ -20,7 +20,9 @@ Fields: `type`, `units` (ids), `target` (id), `x`, `y`, `arg`, `text`, `grid`, `
 - `build`: `units` workers (the least busy one takes it), `text` is `depot`, `factory1` or `turret` (with `arg` = design id), `queue` to add it to the list
 - `upgrade`: `units` factories, to the next tier; `cancelQueue` with `arg` -1 stops it and refunds
 - `lock`: `units` with a Siege Anchor, `arg` 1 to lock and 0 to free
-- `return`: `units` carrying modules walk home and drop them off
+- `return`: `units` fall back to the nearest base or depot; those carrying modules take them to the main base
+- `sneak`: `units` move to `x`, `y` together without firing and wait there for the next order
+- `surrender`: the other side wins
 - `resurrect`: puts the hero in the main base queue
 - `produce`: `units` factories, `arg` design id; goes to the factory that will finish first
 - `saveDesign`: `grid` 4, 6 or 8, `layout` a list of `{uid, x, y, rot}`, `arg` an existing design id to replace it

@@ -27,8 +27,8 @@ public sealed partial class World
         e.Order = o;
         e.StuckTime = 0;
         e.Waypoint = e.Pos;
-        if (o.Type is OrderType.Move or OrderType.Attack) e.TargetId = o.Target;
-        if (o.Type is OrderType.Move or OrderType.AttackMove or OrderType.Pickup or OrderType.OpenChest) e.LockWanted = false;
+        if (o.Type is OrderType.Move or OrderType.Attack or OrderType.Sneak) e.TargetId = o.Target;
+        if (o.Type is OrderType.Move or OrderType.AttackMove or OrderType.Sneak or OrderType.Pickup or OrderType.OpenChest) e.LockWanted = false;
         if (e.Kind == Kind.Worker && o.Type is OrderType.Move or OrderType.Build) e.SiteId = 0; // settle wherever this leads
     }
 
@@ -58,6 +58,11 @@ public sealed partial class World
 
             case OrderType.Move:
                 goal = o.Pos;
+                break;
+
+            case OrderType.Sneak:
+                if (!o.Arrived) goal = o.Pos;
+                else if (e.Queue.Count > 0) Finish(e);
                 break;
 
             case OrderType.AttackMove:
@@ -97,6 +102,7 @@ public sealed partial class World
         if (e.Carried.Count > 0) TryDeposit(e);
 
         bool arrived = Drive(e, goal, stop);
+        if (arrived && o == e.Order && o.Type == OrderType.Sneak) { if (e.Queue.Count > 0) Finish(e); else o.Arrived = true; }
         if (arrived && o == e.Order && (o.Type == OrderType.Move || (o.Type == OrderType.AttackMove && target == null))) Finish(e);
     }
 
@@ -114,7 +120,7 @@ public sealed partial class World
     bool Drive(Entity e, Vector2? goal, float stop)
     {
         if (e.LockProgress > 0) { e.Vel = Vector2.Zero; return false; }
-        float slow = SlowFactor(e, Seconds);
+        float slow = SlowFactor(e, Seconds), top = e.Order.Pace > 0 ? Math.Min(e.Speed, e.Order.Pace) : e.Speed;
         var desired = Vector2.Zero;
         bool arrived = false;
         if (goal is { } g)
@@ -128,7 +134,7 @@ public sealed partial class World
                 if (to.LengthSquared() > 1e-4f)
                 {
                     var dir = Vector2.Normalize(to);
-                    float speed = e.Speed * slow * Map.SpeedFactor(e.Pos, e.Body);
+                    float speed = top * slow * Map.SpeedFactor(e.Pos, e.Body);
                     if (Vector2.Distance(e.Waypoint, g) < 0.01f) speed = Math.Min(speed, Math.Max(0.6f, left * 4)); // ease in
                     float heading = MathF.Atan2(dir.Y, dir.X);
                     bool fighting = e.TargetId != 0 && e.Body != BodyType.Driving;
@@ -159,14 +165,14 @@ public sealed partial class World
                 if (len < 0.001f) { d = new Vector2(e.Id < o.Id ? 1 : -1, 0.3f); len = d.Length(); }
                 push += d / len * overlap * (o.Order.Type == OrderType.Hold || o.LockProgress > 0 ? 0.5f : 0.25f);
                 // Friends already standing at the goal count as arrival.
-                if (goal is { } g2 && o.Team == e.Team && o.Order.Type == OrderType.Idle && Vector2.Distance(o.Pos, g2) < 1.5f + o.Radius && Vector2.Distance(e.Pos, g2) < 3) arrived = true;
+                if (goal is { } g2 && o.Team == e.Team && (o.Order.Type == OrderType.Idle || o.Order.Arrived) && Vector2.Distance(o.Pos, g2) < 1.5f + o.Radius && Vector2.Distance(e.Pos, g2) < 3) arrived = true;
             }
 
         var before = e.Pos;
         TryMove(e, e.Vel * Dt + push);
         if (goal != null && !arrived)
         {
-            e.StuckTime = Vector2.Distance(before, e.Pos) < e.Speed * Dt * 0.15f ? e.StuckTime + Dt : 0;
+            e.StuckTime = Vector2.Distance(before, e.Pos) < top * Dt * 0.15f ? e.StuckTime + Dt : 0;
             if (e.StuckTime > 2.5f) { e.StuckTime = 0; arrived = true; }
         }
         return arrived;

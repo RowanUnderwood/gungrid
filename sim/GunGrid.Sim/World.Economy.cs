@@ -6,7 +6,6 @@ public sealed partial class World
 {
     public const int WorkerCost = 50;
     public const int MaxWorkers = 20;
-    public const int RetoolTicks = 10 * TicksPerSecond;
     public const int RestockTicks = 180 * TicksPerSecond;
     /// <summary>The base shops have offered a flyer by this restock at the latest: minute 12.</summary>
     public const int FlyerByRestock = 4;
@@ -109,10 +108,6 @@ public sealed partial class World
             if (e.Kind == Kind.Depot && e.Done) t.CapMax = Math.Min(MaxCap, t.CapMax + 15);
             if (e.Progress > 0 && e.Production.Count > 0 && t.Designs.TryGetValue(e.Production[0], out var d)) t.CapUsed += d.Stats.Cap;
         }
-        foreach (var t in Teams)
-        {
-            foreach (var o in t.Modules.Values) if (o.State == ModuleState.Retooling && Tick >= o.ReadyTick) o.State = ModuleState.Pool;
-        }
         if (Tick % RestockTicks == 0) Restock();
     }
 
@@ -167,9 +162,10 @@ public sealed partial class World
         var pos = Vector2.Clamp(c.Pos, new(0.6f), new(Map.Size - 0.6f));
         switch (c.Type)
         {
-            case CommandType.Move or CommandType.AttackMove:
+            case CommandType.Move or CommandType.AttackMove or CommandType.Sneak:
                 var group = Mine(c, e => e.Mobile).ToList();
                 float gap = group.Count == 0 ? 1 : group.Max(e => e.Radius) * 2.1f;
+                float pace = c.Type == CommandType.Sneak && group.Count > 0 ? group.Min(e => e.Speed) : 0;
                 for (int i = 0; i < group.Count; i++)
                 {
                     // Spread the group around the point in a spiral.
@@ -177,7 +173,9 @@ public sealed partial class World
                     var p = Vector2.Clamp(pos + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r, new(0.6f), new(Map.Size - 0.6f));
                     if (!Map.LineClear(pos, p, group[i].Body)) p = pos;
                     bool attack = c.Type == CommandType.AttackMove && group[i].Mounts.Length > 0;
-                    SetOrder(group[i], new Order { Type = attack ? OrderType.AttackMove : OrderType.Move, Pos = p }, c.Queue);
+                    // Workers have nothing to silence; as with a move, they look for work on arrival.
+                    bool sneak = c.Type == CommandType.Sneak && group[i].Kind != Kind.Worker;
+                    SetOrder(group[i], new Order { Type = attack ? OrderType.AttackMove : sneak ? OrderType.Sneak : OrderType.Move, Pos = p, Pace = pace }, c.Queue);
                 }
                 break;
 
@@ -278,12 +276,17 @@ public sealed partial class World
                 break;
 
             case CommandType.Return:
-                if (Find(t.BaseId) is not { } depot) break;
+                // Loot can only be banked at the main base. Everyone else falls back to the nearest base or depot.
                 foreach (var e in Mine(c, e => e.Mobile))
                 {
+                    if ((e.Carried.Count > 0 ? Find(t.BaseId) : DropOffs(c.Team).MinBy(d => EdgeDistance(e, d))) is not { } depot) continue;
                     var to = Vector2.Clamp(e.Pos, depot.Pos - new Vector2(depot.Footprint / 2f + 1), depot.Pos + new Vector2(depot.Footprint / 2f + 1));
                     SetOrder(e, new Order { Type = OrderType.Move, Pos = to }, c.Queue);
                 }
+                break;
+
+            case CommandType.Surrender:
+                if (Winner < 0 && !Options.Arena) { Winner = 1 - c.Team; Surrendered = c.Team; }
                 break;
 
             case CommandType.Rally:
@@ -349,11 +352,11 @@ public sealed partial class World
             if (e.Team == t.Index) for (int i = e.Production.Count - 1; i >= 0; i--) if (e.Production[i] == design) CancelAt(t, e, i);
     }
 
-    /// <summary>Frees modules held by a design, except those kept. They need time to retool before reuse.</summary>
+    /// <summary>Frees modules held by a design, except those kept. They can be used again at once.</summary>
     void ReleaseModules(Team t, int design, HashSet<int> keep)
     {
         foreach (var (uid, o) in t.Modules)
-            if (o.State == ModuleState.Used && o.DesignId == design && !keep.Contains(uid)) { o.State = ModuleState.Retooling; o.DesignId = 0; o.ReadyTick = Tick + RetoolTicks; }
+            if (o.State == ModuleState.Used && o.DesignId == design && !keep.Contains(uid)) { o.State = ModuleState.Pool; o.DesignId = 0; }
     }
 
     /// <summary>Turns a submitted layout into placements, checking that the team may use each module.</summary>
@@ -376,22 +379,24 @@ public sealed partial class World
         if (!edit && t.Designs.Count >= MaxDesigns) { Say(c.Team, "Design slots are full"); return; }
         int id = edit ? c.Arg : _nextDesign;
         if (Resolve(c, t, id) is not { } parts) return;
-        var d = new Design(c.Grid, parts, string.IsNullOrWhiteSpace(c.Text) ? $"Design {id}" : c.Text.Trim()[..Math.Min(20, c.Text.Trim().Length)]) { Id = id };
+        var d = new Design(c.Grid, parts, string.IsNullOrWhiteSpace(c.Text) ? $"Design {id}" : c.Text.Trim()[..Math.Min(20, c.Text.Trim().Length)]) { Id = id, Serial = t.Plans.Count + 1 };
         if (!d.Valid) { Say(c.Team, d.Error!); return; }
         if (edit) { ClearQueued(t, id); ReleaseModules(t, id, [.. parts.Select(p => p.Module.Uid)]); } else _nextDesign++;
         foreach (var p in parts) { var o = t.Modules[p.Module.Uid]; o.State = ModuleState.Used; o.DesignId = id; }
         t.Designs[id] = d;
+        AddPlan(t, d);
     }
 
     void EquipHero(Command c, Team t)
     {
         if (Resolve(c, t, -1) is not { } parts) return;
         var frame = t.HeroDesign.Placements.First(p => p.Def.Id == "body_hero");
-        var d = new Design(4, [frame, .. parts], "Hero") { Id = -1 };
+        var d = new Design(4, [frame, .. parts], "Hero") { Id = -1, Serial = t.Plans.Count + 1 };
         if (!d.Valid) { Say(c.Team, d.Error!); return; }
         ReleaseModules(t, -1, [.. parts.Select(p => p.Module.Uid)]);
         foreach (var p in parts) { var o = t.Modules[p.Module.Uid]; o.State = ModuleState.Used; o.DesignId = -1; }
         t.HeroDesign = d;
+        AddPlan(t, d);
         if (Find(t.HeroId) is { } h) EquipHeroStats(t, h);
     }
 

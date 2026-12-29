@@ -108,6 +108,8 @@ public sealed class Design
     public const float CellSize = 0.25f; // world tiles per grid cell
 
     public int Id;
+    /// <summary>Which of the team's saved versions this is, counted from 1; 0 for designs that were never saved.</summary>
+    public int Serial;
     public string Name = "";
     public int GridSize { get; }
     public IReadOnlyList<Placement> Placements { get; }

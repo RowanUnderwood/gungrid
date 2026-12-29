@@ -139,19 +139,24 @@ public class WorldTests
     }
 
     [Fact]
-    public void DismantledModulesNeedTimeAndUnitsStay()
+    public void RemovedModulesReturnAtOnceAndUnitsStay()
     {
         var w = New();
         var t = w.Teams[0];
         int design = SaveGun(w);
         var u = w.SpawnUnit(0, t.Designs[design], new Vector2(14, 60));
-        int uid = t.Designs[design].Placements[1].Module.Uid;
+        int gun = t.Designs[design].Placements[1].Module.Uid, body = t.Designs[design].Placements[0].Module.Uid;
+        // Editing: the gun is left out of the new version.
+        w.Submit(new Command { Type = CommandType.SaveDesign, Team = 0, Grid = 4, Arg = design, Layout = [new(body, 1, 2, 0)] });
+        w.Step();
+        Assert.Equal(ModuleState.Pool, t.Modules[gun].State);
+        // Scrapping frees the rest, and both can be used again in the same tick.
         w.Submit(new Command { Type = CommandType.Dismantle, Team = 0, Arg = design });
-        Run(w, 5);
-        Assert.Equal(ModuleState.Retooling, t.Modules[uid].State);
+        w.Submit(new Command { Type = CommandType.SaveDesign, Team = 0, Grid = 4, Layout = [new(body, 1, 2, 0), new(gun, 1, 1, 0)] });
+        w.Step();
+        Assert.Single(t.Designs);
+        Assert.All(new[] { gun, body }, id => Assert.Equal(ModuleState.Used, t.Modules[id].State));
         Assert.True(u.Alive);
-        Run(w, 6);
-        Assert.Equal(ModuleState.Pool, t.Modules[uid].State);
     }
 
     [Fact]

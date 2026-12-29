@@ -15,6 +15,9 @@ public sealed partial class World
 
     /// <summary>Damage factor for shots at ground units standing higher than the shooter.</summary>
     public const float UphillDamage = 0.85f;
+    /// <summary>Damage factor for a volley out of the cloak. The rest since the last shot keeps slow guns from earning it every time.</summary>
+    public const float AmbushDamage = 1.5f;
+    public const int AmbushTicks = 5 * TicksPerSecond;
     public const float LockSeconds = 1.5f, LockDamage = 1.5f, LockRange = 1.4f;
 
     /// <summary>Siege Anchor. Extra range does not add sight: targets beyond it must be seen by something else on the team.</summary>
@@ -86,6 +89,7 @@ public sealed partial class World
     void StepCombat(Entity e)
     {
         for (int i = 0; i < e.Cooldowns.Length; i++) e.Cooldowns[i] -= Dt * SlowFactor(e, Seconds);
+        if (e.Order.Type == OrderType.Sneak) { e.TargetId = 0; return; }
 
         if ((Tick + e.Id) % 6 == 0) Scan(e);
         var target = Find(e.TargetId);
@@ -97,6 +101,7 @@ public sealed partial class World
             if (free) AimAt(e, target);
         }
 
+        bool hidden = e.Cloaked(Tick) && Tick - e.LastShotTick > AmbushTicks; // decided once, so every gun of the first volley counts
         // Each weapon picks its own target, so a surrounded unit fires in every direction it can.
         for (int i = 0; i < e.Mounts.Length; i++)
         {
@@ -110,7 +115,7 @@ public sealed partial class World
                     if (o != null && Hostile(e.Team, o) && CanSee(e.Team, o) && InArc(e, m, o)) { shoot = o; break; }
                 }
             if (shoot == null) continue;
-            Fire(e, m, shoot);
+            Fire(e, m, shoot, hidden && (shoot.Team >= Neutral || (e.DetectedBy & (1 << shoot.Team)) == 0));
             e.Cooldowns[i] = m.Cooldown;
         }
     }
@@ -210,8 +215,9 @@ public sealed partial class World
         return pick.range;
     }
 
-    void Fire(Entity e, Mount m, Entity target)
+    void Fire(Entity e, Mount m, Entity target, bool ambush)
     {
+        float power = e.DamageMul * (ambush ? AmbushDamage : 1);
         float cos = MathF.Cos(e.Facing), sin = MathF.Sin(e.Facing);
         // Grid right is (-sin, cos) and grid front is (cos, sin) in world space.
         var muzzle = e.Pos + (new Vector2(-sin, cos) * m.OffX - new Vector2(cos, sin) * m.OffY) * Design.CellSize;
@@ -227,8 +233,8 @@ public sealed partial class World
             bool crit = m.CritChance > 0 && _combat.NextFloat() < m.CritChance;
             var p = new Projectile
             {
-                Pos = muzzle, Prev = muzzle, Vel = dir * m.ProjSpeed, Team = e.Team, Source = e.Id, DesignId = e.Kind == Kind.Hero ? -1 : e.Design?.Id ?? 0, Type = m.Def.DamageType,
-                Damage = m.Damage * e.DamageMul * (crit ? Design.CritMultiplier : 1), Crit = crit, Splash = m.Def.Splash, Homing = m.Homing, Slow = m.Def.Slow, Dot = m.Dot * e.DamageMul,
+                Pos = muzzle, Prev = muzzle, Vel = dir * m.ProjSpeed, Team = e.Team, Source = e.Id, DesignId = e.Kind == Kind.Hero ? -1 : e.Design?.Id ?? 0, Plan = e.Design?.Serial ?? 0, Type = m.Def.DamageType,
+                Damage = m.Damage * power * (crit ? Design.CritMultiplier : 1), Crit = crit, Splash = m.Def.Splash, Homing = m.Homing, Slow = m.Def.Slow, Dot = m.Dot * power,
                 Chain = m.Chain, Pierce = m.Pierce, IgnoreShield = m.IgnoreShield, Lob = m.Def.Lob,
                 FromHeight = e.Body == BodyType.Flying ? 9 : Map.HeightAt(e.Pos),
                 Life = (m.Range + 1.2f) / m.ProjSpeed,
@@ -365,9 +371,10 @@ public sealed partial class World
         if (mul <= 0) return;
         if (o.Body != BodyType.Flying && Map.HeightAt(o.Pos) > p.FromHeight) mul *= UphillDamage;
         if (!o.Done) mul *= 1.25f;
+        if (p.Team < Neutral) mul *= Options.DamageBoost[p.Team];
         float d = damage * mul;
-        if (p.Team < Neutral) { Teams[p.Team].DamageDealt += d; if (!Options.Arena) TallyOf(p.Team, p.DesignId).Damage += d; }
-        o.HitByTeam = p.Team; o.HitByDesign = p.DesignId;
+        if (p.Team < Neutral) { Teams[p.Team].DamageDealt += d; if (!Options.Arena) TallyOf(p.Team, p.DesignId).Damage += d; if (PlanTally(p.Team, p.Plan) is { } k) k.Damage += d; }
+        o.HitByTeam = p.Team; o.HitByDesign = p.DesignId; o.HitByPlan = p.Plan;
         if (o.Shield > 0 && !p.IgnoreShield) { float s = Math.Min(o.Shield, d); o.Shield -= s; d -= s; }
         o.Hp -= d;
         o.LastHitTick = Tick;
@@ -375,6 +382,11 @@ public sealed partial class World
         if (p.Dot > 0) { o.DotLeft = Math.Max(o.DotLeft, p.Dot * mul); o.DotRate = o.DotLeft / 3; }
         Events.Add(new(p.Crit ? EventType.Crit : EventType.Hit, at, default, o.Id, p.Team, p.Type));
         if (!o.Alive) { Events.Add(new(EventType.Death, o.Pos, default, o.Id, o.Team)); return; }
+        if (o.Order.Type == OrderType.Sneak && o.Team < Neutral && Tick - Teams[o.Team].SneakWarnTick > 5 * TicksPerSecond)
+        {
+            Teams[o.Team].SneakWarnTick = Tick;
+            Say(o.Team, "Sneaking units under fire");
+        }
         // Guards and idle units answer fire from beyond their sight.
         if (o.TargetId == 0 && o.Mounts.Length > 0 && o.Order.Type is OrderType.Idle && Find(p.Source) is { } src && Hostile(o.Team, src) && CanHurt(o, src))
             foreach (var ally in Near(o.Pos, 5).ToList())

@@ -7,6 +7,8 @@ public sealed class WorldOptions
     public ulong Seed { get; init; } = 1;
     /// <summary>Small flat map with no bases or economy, for testing designs.</summary>
     public bool Arena { get; init; }
+    /// <summary>Factor on all damage each side deals: the difficulty setting.</summary>
+    public float[] DamageBoost { get; init; } = [1, 1];
 }
 
 /// <summary>The whole game state and its rules. Advance it with Step(); change it only through Submit().</summary>
@@ -34,6 +36,8 @@ public sealed partial class World
     public int Tick { get; private set; }
     /// <summary>-1 while playing, else the winning team; 2 is a draw.</summary>
     public int Winner { get; private set; } = -1;
+    /// <summary>The team that gave up, or -1.</summary>
+    public int Surrendered { get; private set; } = -1;
     public float Seconds => Tick * Dt;
 
     public World(WorldOptions options)
@@ -135,7 +139,8 @@ public sealed partial class World
         var m = new List<float> { 1.3f, 1.1f, 0.9f };
         _setup.Shuffle(m);
         (t.HeroHp, t.HeroDamage, t.HeroSpeed) = (m[0], m[1], 1 + (m[2] - 1) * 0.6f);
-        t.HeroDesign = new Design(4, [new Placement(Module.Create(0, ModuleDb.Get("body_hero"), _setup), 1, 1, 0)], "Hero") { Id = -1 };
+        t.HeroDesign = new Design(4, [new Placement(Module.Create(0, ModuleDb.Get("body_hero"), _setup), 1, 1, 0)], "Hero") { Id = -1, Serial = t.Plans.Count + 1 };
+        AddPlan(t, t.HeroDesign);
     }
 
     /// <summary>Gives a team a module directly. Both teams get identical rolls for the same salt and id.</summary>
@@ -184,6 +189,11 @@ public sealed partial class World
         return k;
     }
 
+    void AddPlan(Team t, Design d) => t.Plans.Add(new(d, Tick, new() { Name = d.Name, Cost = d.Stats.Carbon + d.Stats.Silicon }));
+
+    /// <summary>Results of one saved version. Null for designs that were never saved, and in the arena, where either side may field any design.</summary>
+    Tally? PlanTally(int team, int serial) => !Options.Arena && serial > 0 && serial <= Teams[team].Plans.Count ? Teams[team].Plans[serial - 1].Tally : null;
+
     /// <summary>Resources spent on an entity.</summary>
     public static int ValueOf(Entity e) => e.Kind switch { Kind.Worker => WorkerCost, Kind.Depot => 80, Kind.Factory => 120 + (e.Tier > 1 ? 400 : 0) + (e.Tier > 2 ? 700 : 0), Kind.Hero => 150, Kind.Unit or Kind.Turret => e.Design!.Stats.Carbon + e.Design.Stats.Silicon, _ => 0 };
 
@@ -193,7 +203,7 @@ public sealed partial class World
         ApplyDesign(e, d);
         e.Hp = e.MaxHp; e.Shield = e.MaxShield;
         if (team < Neutral) foreach (var id in d.Placements.Select(p => p.Def.Id).Distinct()) Teams[team].Fielded[id] = Teams[team].Fielded.GetValueOrDefault(id) + 1;
-        if (team < Neutral && !Options.Arena) TallyOf(team, d.Id).Built++;
+        if (team < Neutral && !Options.Arena) { TallyOf(team, d.Id).Built++; if (PlanTally(team, d.Serial) is { } k) k.Built++; }
         return e;
     }
 
@@ -221,6 +231,7 @@ public sealed partial class World
     {
         float frac = e.MaxHp > 0 ? e.Hp / e.MaxHp : 1;
         ApplyDesign(e, t.HeroDesign);
+        if (PlanTally(t.Index, t.HeroDesign.Serial) is { } k) k.Built++;
         e.MaxHp *= t.HeroHp; e.Speed *= t.HeroSpeed; e.DamageMul = t.HeroDamage;
         e.Hp = e.MaxHp * frac; e.Shield = Math.Min(e.Shield, e.MaxShield);
         e.Cap = 0; e.Sight = 10 + t.HeroDesign.Stats.SightBonus;
@@ -266,7 +277,7 @@ public sealed partial class World
         var b = AddBuilding(Kind.Turret, team, pos, 2, 0, buildTime);
         b.IsCopy = copy;
         ApplyDesign(b, d);
-        TallyOf(team, d.Id).Built++;
+        TallyOf(team, d.Id).Built++; if (PlanTally(team, d.Serial) is { } k) k.Built++;
         b.Hp = b.MaxHp * (buildTime > 0 ? 0.2f : 1); b.Radius = 1; b.Facing = AngleTo(b.Pos, new(Map.Size / 2f));
         return b;
     }
@@ -283,10 +294,10 @@ public sealed partial class World
             if (e.IsBuilding) Map.Release(e.Id);
             _byId.Remove(e.Id);
             foreach (var m in e.Carried) DropItem(m, e.Pos);
-            if (e.HitByTeam is 0 or 1 && e.Targetable && e.HitByTeam != e.Team) { var k = TallyOf(e.HitByTeam, e.HitByDesign); k.Kills++; k.KillValue += ValueOf(e); }
+            if (e.HitByTeam is 0 or 1 && e.Targetable && e.HitByTeam != e.Team) { var k = TallyOf(e.HitByTeam, e.HitByDesign); k.Kills++; k.KillValue += ValueOf(e); if (PlanTally(e.HitByTeam, e.HitByPlan) is { } v) { v.Kills++; v.KillValue += ValueOf(e); } }
             if (e.Team >= Neutral || !e.Targetable) continue;
             var t = Teams[e.Team];
-            if (e.Kind is Kind.Unit or Kind.Hero or Kind.Turret) TallyOf(e.Team, e.Design?.Id ?? 0).Lost++;
+            if (e.Kind is Kind.Unit or Kind.Hero or Kind.Turret) { TallyOf(e.Team, e.Design?.Id ?? 0).Lost++; if (PlanTally(e.Team, e.Design?.Serial ?? 0) is { } v) v.Lost++; }
             if (e.Kind == Kind.Unit) t.UnitsLost++;
             if (e.Kind == Kind.Hero) { t.HeroId = 0; t.HeroDeaths++; Say(t.Index, "Your hero has fallen"); }
             if (e.Kind == Kind.Base && !Options.Arena) Winner = Winner < 0 ? 1 - e.Team : Neutral;

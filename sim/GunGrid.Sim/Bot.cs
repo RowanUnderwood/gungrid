@@ -143,6 +143,9 @@ public sealed class Bot
     bool _saving;
     // After a failed attack on the base
     bool _baseFailed, _blind, _coveting; // _blind: it died below high ground, which its units could not see
+    bool _ambushed, _sneaking; // _ambushed: cloaked units have fired in its sight
+    /// <summary>Attacks that set out under cloak, for tests.</summary>
+    public int Sneaks { get; private set; }
     int _mainTick;                       // when a main design was last ordered, or saving for one began
     /// <summary>Attacks launched so far, for tests: what each aimed at and how large it was.</summary>
     public readonly List<(Vector2 goal, bool raid, Vector2? via, int cap)> Attacks = [];
@@ -205,7 +208,7 @@ public sealed class Bot
         var building = Own(Kind.Worker).Where(e => e.Order.Type == OrderType.Build).ToList();
         foreach (var site in Own(Kind.Depot).Concat(Own(Kind.Factory)).Concat(Own(Kind.Turret)).Where(e => !e.Done))
             if (!building.Any(b => b.Order.Target == site.Id) && FreeWorker(site.Pos) is { } h) { Do(new() { Type = CommandType.Build, Units = [h.Id], Text = "depot", Target = site.Id }); return; }
-        if (BuySiegeBreaker()) return;
+        if (BuyAnswer()) return;
         if (building.Count >= 2) return;
 
         SendIdleWorkers();
@@ -305,12 +308,15 @@ public sealed class Bot
 
     bool Owns(string id) => _t.Modules.Values.Any(o => o.Module.Def.Id == id);
 
-    /// <summary>After a failed attack on the base: a flyer or Sensor Mast on offer comes before anything else. True while it has a claim on the money.</summary>
-    bool BuySiegeBreaker()
+    /// <summary>Whether a module answers something that has hurt it: high ground after a failed attack on the base, or cloaked units.</summary>
+    bool Answers(string id) => !Owns(id) && ((_baseFailed && (id is "body_fly" or "pas_sight")) || (_ambushed && id is "pas_detect"));
+
+    /// <summary>Such a module on offer comes before anything else. True while it has a claim on the money.</summary>
+    bool BuyAnswer()
     {
         _coveting = false;
-        if (!_baseFailed || ThreatAtHome()) return false;
-        int i = Array.FindIndex(_t.Shop, o => o?.Module.Def.Id is "body_fly" or "pas_sight" && !Owns(o.Module.Def.Id));
+        if (ThreatAtHome()) return false;
+        int i = Array.FindIndex(_t.Shop, o => o != null && Answers(o.Module.Def.Id));
         if (i < 0) return false;
         _coveting = true;
         if (_t.Carbon < _t.Shop[i]!.Carbon || _t.Silicon < _t.Shop[i]!.Silicon) return true;
@@ -391,6 +397,7 @@ public sealed class Bot
     {
         float s = DesignSearch.Score(d), seen = _seen.Sum(), dps = d.Stats.Mounts.Sum(m => m.Dps);
         if (_blind && (d.Body == BodyType.Flying || d.Stats.SeesUp)) s *= 1.3f;
+        if (_ambushed && d.Stats.DetectRange > 0) s *= 1.3f;
         if (seen < 200 || dps <= 0) return s;
         float fit = 0;
         for (int b = 0; b < 4; b++) fit += _seen[b] / seen * d.Stats.Mounts.Sum(m => m.Dps * ModuleDb.Multiplier(m.Def.DamageType, (BodyType)b)) / dps;
@@ -486,6 +493,7 @@ public sealed class Bot
     {
         foreach (var e in Enemies)
         {
+            if (e.Stealth && !_ambushed && _w.Tick - e.LastShotTick <= 60) { _ambushed = true; _lastDesignTick = -99999; _poolSeen = -1; }
             if (e.IsBuilding) _known[e.Id] = e.Pos;
             if (e.Kind == Kind.Unit) _seen[(int)e.Body] += World.ValueOf(e) * 0.02f;
             if (e.Kind == Kind.Turret) _seen[(int)BodyType.Structure] += World.ValueOf(e) * 0.01f;
@@ -509,7 +517,7 @@ public sealed class Bot
 
     void EndAttack(bool failed)
     {
-        _attacking = false; _lastWaveTick = _w.Tick;
+        _attacking = _sneaking = false; _lastWaveTick = _w.Tick;
         Ends.Add((_strikeAt, _w.Seconds, failed));
         if (failed)
         {
@@ -531,7 +539,7 @@ public sealed class Bot
         if (_scout != 0 && (_w.Find(_scout) is not { } sc || sc.Order.Type == OrderType.Idle)) _scout = 0;
         if (_attacking && !army.Any(e => _strike.Contains(e.Id))) EndAttack(true);
         if (army.Count == 0) return;
-        UseAnchors(army);
+        if (!_sneaking) UseAnchors(army); // locking would end the sneak
         // New units gather at home and join the next wave instead of trickling after the current one.
         var reserve = army;
         if (_attacking) { reserve = [.. army.Where(e => !_strike.Contains(e.Id))]; army = [.. army.Where(e => _strike.Contains(e.Id))]; }
@@ -558,7 +566,9 @@ public sealed class Bot
             else goal = Enemies.Where(e => e.IsBuilding).MinBy(e => Vector2.Distance(e.Pos, mid) - (e.Kind == Kind.Base ? 4 : 0))?.Pos ?? _enemy;
             while (_route.Count > 0 && Vector2.Distance(mid, _route[0]) < 5) _route.RemoveAt(0);
             if (_route.Count > 0) goal = _route[0];
-            Send(army.Where(e => e.TargetId == 0 || e.Order.Type == OrderType.Idle).ToList(), goal);
+            // The cloak has done its work once they stand before the target, or are found out.
+            if (_sneaking && ((_route.Count == 0 && Vector2.Distance(mid, goal) < 9) || army.Any(e => _w.Tick - e.LastHitTick < 45))) _sneaking = false;
+            Send(army.Where(e => e.TargetId == 0 || e.Order.Type == OrderType.Idle).ToList(), goal, _sneaking);
             return;
         }
 
@@ -580,7 +590,9 @@ public sealed class Bot
             _launchRoute = PlanRoute(prey ?? _enemy);
             _route = [.. _launchRoute];
             Attacks.Add((prey ?? _enemy, prey != null, _launchRoute.Count > 0 ? _launchRoute[_launchRoute.Count / 2] : null, cap));
-            Send(army, _route.Count > 0 ? _route[0] : prey ?? _enemy);
+            _sneaking = army.All(e => e.Stealth);
+            if (_sneaking) Sneaks++;
+            Send(army, _route.Count > 0 ? _route[0] : prey ?? _enemy, _sneaking);
             return;
         }
         // Between waves, escort the hero to better loot.
@@ -643,9 +655,10 @@ public sealed class Bot
         return [.. tiles.Where((_, i) => i % 7 == 6 && i < tiles.Count - 7)];
     }
 
-    void Send(List<Entity> who, Vector2 to)
+    void Send(List<Entity> who, Vector2 to, bool sneak = false)
     {
-        int[] ids = [.. who.Where(e => e.TargetId == 0 && (e.Order.Type != OrderType.AttackMove || Vector2.Distance(e.Order.Pos, to) > 5) && Vector2.Distance(e.Pos, to) > 4).Select(e => e.Id)];
-        if (ids.Length > 0) Do(new() { Type = CommandType.AttackMove, Units = ids, X = to.X, Y = to.Y });
+        var how = sneak ? OrderType.Sneak : OrderType.AttackMove;
+        int[] ids = [.. who.Where(e => e.TargetId == 0 && (e.Order.Type != how || Vector2.Distance(e.Order.Pos, to) > 5) && (Vector2.Distance(e.Pos, to) > 4 || (!sneak && e.Order.Type == OrderType.Sneak))).Select(e => e.Id)];
+        if (ids.Length > 0) Do(new() { Type = sneak ? CommandType.Sneak : CommandType.AttackMove, Units = ids, X = to.X, Y = to.Y });
     }
 }

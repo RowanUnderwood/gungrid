@@ -48,9 +48,11 @@ public sealed class MatchLog
         _w = w; _players = [player0, player1];
         w.Executing += OnCommand; w.Died += OnDeath;
         if (folder != null) _stem = Path.Combine(folder, $"{when ?? DateTime.Now:yyyy-MM-dd-HHmmss}-{w.Options.Seed}");
-        Line(new { seed = w.Options.Seed, rules = Rules, players = _players });
+        Line(new { seed = w.Options.Seed, rules = Rules, players = _players, boost = Boosted ? w.Options.DamageBoost : null });
         Sample();
     }
+
+    bool Boosted => _w.Options.DamageBoost.Any(b => b != 1);
 
     void Line(object o) => _pending.AppendLine(JsonSerializer.Serialize(o, Json));
 
@@ -60,6 +62,7 @@ public sealed class MatchLog
         if (c.Team is < 0 or > 1) return;
         _commands[c.Team]++;
         var t = _w.Teams[c.Team];
+        if (c.Type == CommandType.Surrender && _w.Winner < 0) Event($"{Who(c.Team)} surrendered");
         if (c.Type == CommandType.Buy)
         {
             var from = c.Target == 0 ? t.Shop : _w.Find(c.Target)?.Offers ?? [];
@@ -143,9 +146,10 @@ public sealed class MatchLog
     public string Summary()
     {
         var s = new StringBuilder();
-        string result = _w.Winner switch { 0 or 1 => $"{Who(_w.Winner)} won", 2 => "draw", _ => "unfinished" };
+        string result = _w.Winner switch { 0 or 1 => $"{Who(_w.Winner)} won", 2 => "draw", _ => "unfinished" } + (_w.Surrendered >= 0 ? $", {Who(_w.Surrendered)} surrendered," : "");
         s.AppendLine($"# GunGrid match, seed {_w.Options.Seed}: {result} at {Clock(_w.Tick)}");
         s.AppendLine($"Rules {Rules}. Left number {Who(0)}, right number {Who(1)}. Costs and values are carbon + silicon. Map 72x72, {Who(0)} base (10,60), {Who(1)} base (62,12).");
+        if (Boosted) s.AppendLine($"Difficulty: {Who(0)} deals x{_w.Options.DamageBoost[0]:0.##} damage, {Who(1)} x{_w.Options.DamageBoost[1]:0.##}.");
         s.AppendLine();
         s.AppendLine("## Economy and army");
         s.AppendLine("time | income/min | bank C+Si | cap used/max | army value | units | workers (idle) | depots | factory tiers");
@@ -190,27 +194,31 @@ public sealed class MatchLog
 
     // ---------------------------------------------------------------- replay
 
-    public sealed record Recording(ulong Seed, string Rules, string[] Players, List<(int tick, Command command)> Commands, List<(int tick, string hash)> Marks);
+    public sealed record Recording(ulong Seed, string Rules, string[] Players, List<(int tick, Command command)> Commands, List<(int tick, string hash)> Marks, float[]? Boost = null)
+    {
+        /// <summary>Settings for a world that repeats this match.</summary>
+        public WorldOptions Options => new() { Seed = Seed, DamageBoost = Boost ?? [1, 1] };
+    }
 
-    sealed class Row { public ulong? Seed { get; init; } public string? Rules { get; init; } public string[]? Players { get; init; } public int T { get; init; } public Command? C { get; init; } public string? Hash { get; init; } }
+    sealed class Row { public ulong? Seed { get; init; } public string? Rules { get; init; } public string[]? Players { get; init; } public float[]? Boost { get; init; } public int T { get; init; } public Command? C { get; init; } public string? Hash { get; init; } }
 
     /// <summary>Reads a .jsonl file. A line cut short by a crash ends the recording there.</summary>
     public static Recording Read(string path)
     {
         ulong seed = 0; string rules = "unknown"; string[] players = ["side 0", "side 1"];
         var commands = new List<(int, Command)>(); var marks = new List<(int, string)>();
-        bool head = false;
+        bool head = false; float[]? boost = null;
         foreach (var line in File.ReadLines(path))
         {
             Row? r;
             try { r = JsonSerializer.Deserialize<Row>(line, Json); } catch (JsonException) { break; }
             if (r == null) continue;
-            if (r.Players != null) { seed = r.Seed ?? 0; rules = r.Rules ?? rules; players = r.Players; head = true; }
+            if (r.Players != null) { seed = r.Seed ?? 0; rules = r.Rules ?? rules; players = r.Players; boost = r.Boost is { Length: 2 } ? r.Boost : null; head = true; }
             else if (r.C != null) commands.Add((r.T, r.C));
             else if (r.Hash != null) marks.Add((r.T, r.Hash));
         }
         if (!head) throw new InvalidDataException("Not a GunGrid match log");
-        return new(seed, rules, players, commands, marks);
+        return new(seed, rules, players, commands, marks, boost);
     }
 
     /// <summary>Runs a recording again. Each step is reported; returns the tick of the first mismatch, or -1 when every mark agrees.</summary>

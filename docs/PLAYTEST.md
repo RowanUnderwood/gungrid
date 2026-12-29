@@ -5,6 +5,8 @@ Each skirmish writes two files to `playtests/`, updated every 30 seconds:
 - **`DATE-SEED.md`**: summary of about 4,000 characters. Income, bank, cap, army and workers over time, events, the largest fights with value lost, results per design, purchases, idle worker time, time in the designer. Read this first.
 - **`DATE-SEED.jsonl`**: seed and every command. `GunGrid.Headless replay FILE` runs the match again and checks it against the recording. `--from 300 --to 330` prints that window in detail.
 
+The first line of the `.jsonl` also holds the difficulty (`boost`), and a surrender is an ordinary command, so both are repeated.
+
 A replay is exact only on the same rules. Each log stores a fingerprint of the rules and the replay warns when it differs.
 
 ## Results from automated matches
@@ -26,6 +28,11 @@ Use by winners divided by use by losers, over 1,000 matches: Railgun 1.32, Chain
 - Two of the four river fords were closed by the map mirroring, so attacks had fewer routes than intended.
 - Range Extender worked on the gun, but units with mixed guns walked in to their shortest range. That is now the rule on purpose: a unit closes in until every gun on its firing side reaches, unless it holds position.
 - Chain and Homing did nothing on Howitzer shells. Acid damage was overstated in the designer.
+
+## Third pass, 29 December 2026
+Same 300 seeds before and after (instant modules, ambush bonus, AI Detectors and sneaking): wins by side 153 : 137 before, 142 : 147 after; undecided 10 and 11; median 10.4 and 10.1 minutes. AI against a held plateau, 60 seeds: broken 54 before, 55 after.
+
+Not judged by a person: how sneaking feels, the size of the ambush bonus, the difficulty levels.
 
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.

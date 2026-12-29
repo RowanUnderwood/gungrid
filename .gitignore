@@ -9,3 +9,4 @@ __pycache__/
 *.user
 .venv/
 playtests/
+gungrid-settings.json

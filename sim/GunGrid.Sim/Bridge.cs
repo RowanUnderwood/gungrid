@@ -62,6 +62,8 @@ public sealed class Bridge(int port)
         public bool Arena { get; init; }
         /// <summary>Teams played by the built-in AI.</summary>
         public int[] Bots { get; init; } = [1];
+        /// <summary>Damage factor for each side.</summary>
+        public float[] Boost { get; init; } = [1, 1];
         public int Team { get; init; }
         public int N { get; init; } = 1;
         public Command[] Commands { get; init; } = [];
@@ -106,7 +108,8 @@ public sealed class Bridge(int port)
         switch (r.Op)
         {
             case "reset":
-                _world = new World(new() { Seed = r.Seed, Arena = r.Arena });
+                if (r.Boost is not { Length: 2 } || r.Boost.Any(b => !(b is > 0 and <= 100))) throw new ArgumentException("boost must be two factors above 0");
+                _world = new World(new() { Seed = r.Seed, Arena = r.Arena, DamageBoost = r.Boost });
                 _bots = [.. r.Bots.Where(b => b is 0 or 1).Select(b => new Bot(_world, b, r.Seed))];
                 return new { ok = true, size = _world.Map.Size, spots = _world.Map.Spots.Select(s => new { kind = s.Kind, x = s.Pos.X, y = s.Pos.Y, tier = s.Tier }) };
             case "observe":

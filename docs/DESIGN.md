@@ -13,13 +13,19 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **Siege Anchor:** locks a walker or rover for +50% damage and +40% range. It gives no sight, so it needs a scout.
 - **AI after a failed attack:** goes for outlying buildings it has seen; if there are none, it returns by another route, with other units, or stronger. It then saves for its new main design, buys the first Flyer Chassis or Sensor Mast on offer, and prefers designs with one if it died below high ground.
 - **Cap:** body 1, weapon 2, passive 1, connector 0. Depots raise it.
-- **Dismantling or changing a design:** removed modules come back after 10 seconds.
+- **Dismantling or changing a design:** removed modules come back at once; units already built stay, queued ones are refunded. The designer keeps one unsaved draft per design until the match ends.
+- **Retreat:** units with loot go to the main base, all others to the nearest base or depot in a straight line.
+- **Sneak:** a group with cloaks moves at the speed of its slowest unit and never fires, also when hit, then waits in ambush for the next order. Firing drops a cloak for 2 seconds, a hit for 1.
+- **Ambush:** the first volley out of the cloak does 50% more damage, if the unit has not fired for 5 seconds and the target's side has not detected it.
+- **AI and cloaks:** once cloaked units have fired in its sight, it buys the first Detector on offer and prefers designs with one. A wave made only of cloaked units sneaks.
+- **Difficulty:** a factor on all damage the player deals: Normal 1, Easy 1.25, Very Easy 1.5. The AI is the same on every level. The designer shows figures without it.
+- **Plans after a match:** every saved version of a design keeps its own results, since the AI replaces its designs many times in a match.
 - **Self-Replicator:** copies use cap, cost resources and cannot copy themselves.
 - **Loot:** decided when a chest is opened. Both sides walk through the same shuffled sequence.
 - **Hero:** carries up to 6 modules; they count only once brought home. Death drops them. Bringing the hero back costs more each time and takes a place in the main base queue.
 - **Mined-out deposits** still give a trickle, so a match cannot run dry.
 - **Slow-mo:** 25% speed while the designer is open (T toggles).
-- **Match logs:** every skirmish is recorded in `playtests/`; see `PLAYTEST.md`.
+- **Match logs:** every skirmish is recorded in `playtests/`; see `PLAYTEST.md`. Surrender (pause screen) ends one with a proper result.
 - **Simulation:** 30 ticks per second, seeded. Same seed and commands give the same match on the same build and CPU type; other combinations are not promised.
 - **Colours:** shaders output exact 16-colour Tandy values. Interface lines also use one extra dark grey (#333333).
 

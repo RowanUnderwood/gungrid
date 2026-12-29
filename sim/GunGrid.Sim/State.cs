@@ -3,7 +3,7 @@ using System.Numerics;
 namespace GunGrid.Sim;
 
 public enum Kind { Unit, Hero, Worker, Base, Depot, Factory, Turret, Resource, Chest, Shop, Item }
-public enum OrderType { Idle, Move, AttackMove, Attack, Hold, Gather, Build, Pickup, OpenChest }
+public enum OrderType { Idle, Move, AttackMove, Attack, Hold, Gather, Build, Pickup, OpenChest, Sneak }
 
 public sealed class Order
 {
@@ -14,6 +14,10 @@ public sealed class Order
     public int DesignId;
     /// <summary>Chosen by the worker itself, so it may change its mind.</summary>
     public bool Auto;
+    /// <summary>Speed of the slowest unit in the group, so that all arrive together. 0: no limit.</summary>
+    public float Pace;
+    /// <summary>Sneak only: at the destination, waiting with weapons silent for the next order.</summary>
+    public bool Arrived;
 }
 
 public sealed class Entity
@@ -40,7 +44,7 @@ public sealed class Entity
     public int TargetId, AimDir = -1;
     internal Vector2 Waypoint;
     internal readonly List<int> Nearby = [];
-    internal int HitByTeam = -1, HitByDesign;
+    internal int HitByTeam = -1, HitByDesign, HitByPlan;
     public int LastHitTick = -1000, LastShotTick = -1000, LastMoveTick;
     public float SlowUntil, Slow, DotLeft, DotRate;
     internal float StuckTime;
@@ -79,14 +83,13 @@ public sealed class Entity
 
 public sealed record Offer(Module Module, int Carbon, int Silicon);
 
-public enum ModuleState { Pool, Used, Retooling }
+public enum ModuleState { Pool, Used }
 
 public sealed class Owned(Module module)
 {
     public Module Module { get; } = module;
     public ModuleState State;
     public int DesignId;      // when used; the hero's loadout is -1
-    public int ReadyTick;     // when retooling ends
 }
 
 public sealed class Team
@@ -103,6 +106,9 @@ public sealed class Team
     // Statistics for playtesting
     public int Tier2Tick, Tier3Tick;
     public readonly SortedDictionary<int, Tally> Tallies = [];
+    /// <summary>Every version of every design and hero loadout saved in this match, also those replaced or dismantled since.</summary>
+    public readonly List<Plan> Plans = [];
+    internal int SneakWarnTick = -1000;
     public int UnitsBuilt, UnitsLost, ModulesFound, ChestsOpened, Gathered;
     public float DamageDealt;
     /// <summary>How many units containing each module were built.</summary>
@@ -113,13 +119,16 @@ public sealed class Projectile
 {
     public Vector2 Pos, Prev, Vel, Goal;
     public float Life, Damage, Splash, Homing, Slow, Dot;
-    public int Team, Source, DesignId, Chain, Pierce, FromHeight;
+    public int Team, Source, DesignId, Plan, Chain, Pierce, FromHeight;
     public DamageType Type;
     public bool Lob, IgnoreShield, Crit;
     public float LobTotal;
     public readonly int[] Hits = new int[8];
     public int HitCount;
 }
+
+/// <summary>One saved version of a design, and what the units built from exactly this version achieved.</summary>
+public sealed record Plan(Design Design, int Tick, Tally Tally);
 
 /// <summary>What one design achieved. Id -1 is the hero, 0 is anything without a design.</summary>
 public sealed class Tally

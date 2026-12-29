@@ -7,7 +7,7 @@ namespace GunGrid.Game;
 /// <summary>Runs the simulation, handles input and owns the screens.</summary>
 public sealed partial class Main : Node3D
 {
-    public enum Mode { None, AttackMove, Place, Spawn }
+    public enum Mode { None, AttackMove, Place, Spawn, Sneak }
 
     public World W = null!;
     public WorldView? View;
@@ -15,6 +15,7 @@ public sealed partial class Main : Node3D
     public Sfx Sfx = null!;
     public Hud Hud = null!;
     public DesignerPanel Designer = null!;
+    public PlansPanel Plans = null!;
     readonly List<Bot> _bots = [];
     double _acc;
     public bool Playing, Paused, SlowMo = true, ShopOpen, HelpOpen, EdgeScroll = true;
@@ -40,10 +41,37 @@ public sealed partial class Main : Node3D
         Sfx = new Sfx(); AddChild(Sfx);
         var layer = new CanvasLayer(); AddChild(layer);
         Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click") }; layer.AddChild(Ui);
-        Hud = new Hud(this); Designer = new DesignerPanel(this);
+        Hud = new Hud(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
         GetWindow().MinSize = new(640, 360);
         Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
-        if (_args.ContainsKey("scene")) TestSetup();
+        if (_args.ContainsKey("scene")) TestSetup(); else LoadSettings();
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    public static readonly (string name, float boost, string tip)[] Levels =
+        [("NORMAL", 1, "Both sides deal the same damage"), ("EASY", 1.25f, "Your side deals 25% more damage"), ("VERY EASY", 1.5f, "Your side deals 50% more damage")];
+    public int Difficulty;
+    sealed record Settings(int Difficulty = 0, bool EdgeScroll = true, bool SlowMo = true, bool Muted = false);
+
+    /// <summary>Beside the match logs' folder, for the same reason.</summary>
+    static string SettingsFile => Path.Combine(Path.GetDirectoryName(LogFolder())!, "gungrid-settings.json");
+
+    void LoadSettings()
+    {
+        try
+        {
+            if (!File.Exists(SettingsFile) || System.Text.Json.JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile)) is not { } s) return;
+            (Difficulty, EdgeScroll, SlowMo, Sfx.Muted) = (Math.Clamp(s.Difficulty, 0, Levels.Length - 1), s.EdgeScroll, s.SlowMo, s.Muted);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { GD.Print("Settings not read: " + e.Message); }
+    }
+
+    void SaveSettings()
+    {
+        if (_args.ContainsKey("scene")) return; // tests must not change the player's settings
+        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { GD.Print("Settings not saved: " + e.Message); }
     }
 
     // ---------------------------------------------------------------- games
@@ -72,14 +100,15 @@ public sealed partial class Main : Node3D
     {
         _log?.Close(); _log = null;
         View?.QueueFree();
-        W = new World(new() { Seed = Seed, Arena = arena });
+        W = new World(new() { Seed = Seed, Arena = arena, DamageBoost = [arena ? 1 : Levels[Difficulty].boost, 1] });
+        _level = arena ? 0 : Difficulty;
         View = new WorldView(); AddChild(View); View.Load(W);
         View.Reveal = arena;
         _bots.Clear();
         if (!arena) _bots.Add(new Bot(W, 1, Seed));
         else GiveArenaModules();
         Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
-        Designer.Close(); Hud.Reset();
+        Designer.Reset(); Plans.Close(); Hud.Reset();
         if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + new NVec(3, -3);
         if (My.HeroId != 0) Select([My.HeroId]);
         Playing = true;
@@ -87,6 +116,8 @@ public sealed partial class Main : Node3D
         _wasDesigning = false;
         if (arena) Designer.Open();
     }
+
+    int _level; // difficulty of the match being played
 
     void GiveArenaModules()
     {
@@ -108,6 +139,7 @@ public sealed partial class Main : Node3D
             if (Designer.IsOpen) _log.DesignerSeconds += dt; else if (Paused) _log.PausedSeconds += dt;
         }
         _wasDesigning = Designer.IsOpen;
+        if (!Paused) _giveUp = false;
         bool slow = SlowMo && Designer.IsOpen;
         // A paused arena still processes orders, so designs can be built and placed.
         if (!Paused)
@@ -155,6 +187,7 @@ public sealed partial class Main : Node3D
             };
             if (s != null) Sfx.Play(s, vol);
         }
+        if (before < 0 && W.Winner >= 0) { Designer.Close(); ShopOpen = false; Cursor = Mode.None; }
         if (before < 0 && W.Winner >= 0) Sfx.Play(W.Winner == Me ? "win" : "lose");
     }
 
@@ -216,7 +249,7 @@ public sealed partial class Main : Node3D
             if (e.Team != Me) continue;
             if (e.IsBuilding && e.Rally is { } r) View!.Marker(r, 0.35f, Pal.LGreen);
             if (e.Mounts.Length > 0 && ranged++ < 4) View!.Circle(e.Pos, e.Mounts.Max(g => g.Range), Pal.Grey);
-            if (e.Mobile && e.Order.Type is OrderType.Move or OrderType.AttackMove) View!.Marker(e.Order.Pos, 0.15f, e.Order.Type == OrderType.Move ? Pal.LGreen : Pal.LRed);
+            if (e.Mobile && e.Order.Type is OrderType.Move or OrderType.AttackMove or OrderType.Sneak && !e.Order.Arrived) View!.Marker(e.Order.Pos, 0.15f, e.Order.Type switch { OrderType.Move => Pal.LGreen, OrderType.Sneak => Pal.LCyan, _ => Pal.LRed });
         }
         foreach (var (at, until, c) in _pings) { float left = (float)(until - Time.GetTicksMsec()) / 400f; if (left > 0) View!.Marker(at, 0.15f + left * 0.5f, c); }
         _pings.RemoveAll(p => p.until <= Time.GetTicksMsec());
@@ -275,7 +308,7 @@ public sealed partial class Main : Node3D
         if (!b.Pressed) return;
         if (Hud.MinimapPoint(pos) is { } spot && !Designer.IsOpen)
         {
-            if (b.ButtonIndex == MouseButton.Left) { if (Cursor == Mode.AttackMove) { Order(CommandType.AttackMove, spot, b.ShiftPressed); Cursor = Mode.None; } else { _miniDrag = true; View.Focus = spot; } }
+            if (b.ButtonIndex == MouseButton.Left) { if (Cursor is Mode.AttackMove or Mode.Sneak) { Order(Cursor == Mode.Sneak ? CommandType.Sneak : CommandType.AttackMove, spot, b.ShiftPressed); if (!b.ShiftPressed) Cursor = Mode.None; } else { _miniDrag = true; View.Focus = spot; } }
             if (b.ButtonIndex == MouseButton.Right) Order(CommandType.Move, spot, b.ShiftPressed);
             return;
         }
@@ -293,6 +326,10 @@ public sealed partial class Main : Node3D
                 case Mode.AttackMove:
                     if (Pick(pos) is { } foe && foe.Team != Me && foe.Targetable) { Send(new() { Type = CommandType.Attack, Units = [.. Sel], Target = foe.Id, Queue = b.ShiftPressed }); Ping(foe.Pos, Pal.LRed); }
                     else Order(CommandType.AttackMove, ground, b.ShiftPressed);
+                    if (!b.ShiftPressed) Cursor = Mode.None;
+                    return;
+                case Mode.Sneak:
+                    Order(CommandType.Sneak, ground, b.ShiftPressed);
                     if (!b.ShiftPressed) Cursor = Mode.None;
                     return;
                 case Mode.Place:
@@ -368,7 +405,7 @@ public sealed partial class Main : Node3D
         if (mine.Count == 0) return;
         if (mine.All(e => e.IsBuilding)) { Send(new() { Type = CommandType.Rally, Units = [.. Sel], X = at.X, Y = at.Y }); Ping(at, Pal.LGreen); return; }
         Send(new() { Type = t, Units = [.. Sel], X = at.X, Y = at.Y, Queue = queue });
-        Ping(at, t == CommandType.Move ? Pal.LGreen : Pal.LRed);
+        Ping(at, t switch { CommandType.Move => Pal.LGreen, CommandType.Sneak => Pal.LCyan, _ => Pal.LRed });
         Sfx.Play("order");
     }
 
@@ -395,6 +432,7 @@ public sealed partial class Main : Node3D
     void OnKey(InputEventKey k)
     {
         var key = k.PhysicalKeycode == Key.None ? k.Keycode : k.PhysicalKeycode;
+        if (Plans.IsOpen) { if (key == Key.Escape) Plans.Close(); else if (key == Key.F11) Borderless(); return; }
         if (Designer.IsOpen && Designer.OnKey(key)) return;
         if (key is >= Key.Key0 and <= Key.Key9)
         {
@@ -418,10 +456,10 @@ public sealed partial class Main : Node3D
                 else Paused = !Paused;
                 return;
             case Key.P: Paused = !Paused; return;
-            case Key.G: Designer.Open(); return;
+            case Key.G: if (W.Winner < 0) Designer.Open(); return;
             case Key.B: ShopOpen = !ShopOpen; return;
-            case Key.T: SlowMo = !SlowMo; Hud.Say(SlowMo ? "Slow-mo in designer: on" : "Slow-mo in designer: off"); return;
-            case Key.M: Sfx.Muted = !Sfx.Muted; return;
+            case Key.T: SlowMo = !SlowMo; SaveSettings(); Hud.Say(SlowMo ? "Slow-mo in designer: on" : "Slow-mo in designer: off"); return;
+            case Key.M: Sfx.Muted = !Sfx.Muted; SaveSettings(); return;
             case Key.F1: case Key.Space: if (My.HeroId != 0) { Select([My.HeroId]); if (key == Key.Space || k.ShiftPressed) Centre(Selected); } return;
             case Key.F2: Select(W.Entities.Where(e => e.Team == Me && e.Kind == Kind.Unit).Select(e => e.Id)); return;
             case Key.F4: SelectIdle(); return;
@@ -451,7 +489,8 @@ public sealed partial class Main : Node3D
         if (_drag is { } a && a.DistanceTo(ui.Mouse) >= 5) ui.Box(new Rect2(a, ui.Mouse - a).Abs(), Pal.LGreen);
         Hud.Draw(ui);
         Designer.Draw(ui);
-        if (W.Winner >= 0) EndScreen(ui);
+        if (Plans.IsOpen) Plans.Draw(ui);
+        else if (W.Winner >= 0) EndScreen(ui);
         else if (Paused && !Designer.IsOpen) PauseScreen(ui);
     }
 
@@ -464,6 +503,7 @@ public sealed partial class Main : Node3D
         "Arrows, screen edge, middle drag  scroll    Wheel  zoom\n\n" +
         "G  design units    B  shop    T  slow-mo in designer\n" +
         "Space  hero   F2  army   F3  factories   F4  idle workers\n" +
+        "A  attack-move    R  retreat    Q  sneak (cloaked units)\n" +
         "P  pause    F11  full screen\n\n" +
         "1. Workers gather on their own. Build a factory (W).\n" +
         "2. Press G and design a unit from your modules.\n" +
@@ -471,12 +511,27 @@ public sealed partial class Main : Node3D
         "4. Upgrade the factory (V) for bigger grids and faster work.\n" +
         "5. Four workers fit on a node. Build depots at new ones.";
 
+    bool _settingsOpen, _giveUp;
+
     void Menu(Ui ui)
     {
         float cx = ui.Size.X / 2, y = 60;
         ui.Fill(new(0, 0, ui.Size.X, ui.Size.Y), Pal.Black);
         ui.DrawSetTransform(new(cx - 7 * 24 / 2f, y), 0, new(4, 4)); ui.Text(0, 0, "GUNGRID", Pal.LCyan); ui.DrawSetTransform(Vector2.Zero);
         ui.Text(cx - 28 * 3, y + 38, "Build it. Break it. Loot it.", Pal.Yellow);
+        if (_settingsOpen)
+        {
+            ui.Panel(new(cx - 130, 114, 260, 150)); ui.Text(cx - 118, 122, "DIFFICULTY, from the next match on", Pal.Grey);
+            for (int i = 0; i < Levels.Length; i++)
+                if (ui.Button(new(cx - 119 + i * 80, 134, 78, 18), Levels[i].name, on: Difficulty == i, tip: Levels[i].tip)) { Difficulty = i; SaveSettings(); }
+            ui.Text(cx - 118, 157, Levels[Difficulty].tip, Pal.LGreen);
+            bool Switch(float at, string what, bool on, string tip) => ui.Button(new(cx - 119, at, 238, 15), $"{what}: {(on ? "ON" : "OFF")}", on: on, tip: tip);
+            if (Switch(176, "SCROLL AT SCREEN EDGE", EdgeScroll, "Also keeps the pointer inside the window while you play")) { EdgeScroll = !EdgeScroll; SaveSettings(); }
+            if (Switch(194, "SLOW-MO IN DESIGNER", SlowMo, "The match runs at a quarter of its speed while you design (T)")) { SlowMo = !SlowMo; SaveSettings(); }
+            if (Switch(212, "SOUND", !Sfx.Muted, "Also with M during a match")) { Sfx.Muted = !Sfx.Muted; SaveSettings(); }
+            if (ui.Button(new(cx - 40, 238, 80, 18), "BACK")) _settingsOpen = false;
+            return;
+        }
         if (HelpOpen)
         {
             ui.Panel(new(cx - 200, 114, 400, 190)); ui.Text(cx - 190, 120, Help, Pal.White);
@@ -486,9 +541,10 @@ public sealed partial class Main : Node3D
         if (ui.Button(new(cx - 80, 140, 160, 22), "SKIRMISH VS AI", colour: Pal.LCyan)) Start(false);
         if (ui.Button(new(cx - 80, 168, 160, 22), "DESIGN ARENA", tip: "Every module unlocked. Design units and fight them right away.")) Start(true);
         if (ui.Button(new(cx - 80, 196, 160, 22), "HOW TO PLAY")) HelpOpen = true;
-        if (ui.Button(new(cx - 80, 224, 160, 22), "QUIT")) GetTree().Quit();
-        ui.Text(cx - 80, 256, $"Seed {Seed}", Pal.Grey);
-        if (ui.Button(new(cx + 40, 252, 40, 15), "ROLL")) Seed = (ulong)GD.RandRange(1, 99999);
+        if (ui.Button(new(cx - 80, 224, 160, 22), "SETTINGS")) _settingsOpen = true;
+        if (ui.Button(new(cx - 80, 252, 160, 22), "QUIT")) GetTree().Quit();
+        ui.Text(cx - 80, 284, $"Seed {Seed}", Pal.Grey);
+        if (ui.Button(new(cx + 40, 280, 40, 15), "ROLL")) Seed = (ulong)GD.RandRange(1, 99999);
         ui.Text(4, ui.Size.Y - 10, "Prototype", Pal.Dark);
     }
 
@@ -497,10 +553,15 @@ public sealed partial class Main : Node3D
         float cx = ui.Size.X / 2;
         ui.Panel(new(cx - 200, 30, 400, 246), Pal.LCyan);
         ui.Text(cx - 18, 36, "PAUSED", Pal.LCyan); ui.Text(cx - 190, 48, Help, Pal.White);
-        if (ui.Button(new(cx - 130, 232, 260, 15), EdgeScroll ? "SCROLL AT SCREEN EDGE: ON" : "SCROLL AT SCREEN EDGE: OFF", on: EdgeScroll, tip: "Also keeps the pointer inside the window while you play")) EdgeScroll = !EdgeScroll;
-        if (ui.Button(new(cx - 130, 252, 80, 18), "RESUME")) Paused = false;
-        if (ui.Button(new(cx - 40, 252, 80, 18), "RESTART")) Start(W.Options.Arena);
-        if (ui.Button(new(cx + 50, 252, 80, 18), "MENU")) Leave();
+        if (ui.Button(new(cx - 130, 232, 260, 15), EdgeScroll ? "SCROLL AT SCREEN EDGE: ON" : "SCROLL AT SCREEN EDGE: OFF", on: EdgeScroll, tip: "Also keeps the pointer inside the window while you play")) { EdgeScroll = !EdgeScroll; SaveSettings(); }
+        bool match = !W.Options.Arena;
+        float x = cx - (match ? 175 : 130);
+        bool Next(string label, string? tip = null, Color? c = null) { var hit = ui.Button(new(x, 252, 80, 18), label, tip: tip, colour: c); x += 90; return hit; }
+        if (Next("RESUME")) Paused = false;
+        // Carried out as an order, so time has to run again; the log then has a proper end.
+        if (match && Next(_giveUp ? "REALLY?" : "SURRENDER", "Give up. Saves the match log and shows the result and both sides' plans.", Pal.LRed)) { if (_giveUp) { Send(new() { Type = CommandType.Surrender }); Paused = false; } else _giveUp = true; }
+        if (Next("RESTART")) { Start(W.Options.Arena); return; }
+        if (Next("MENU")) Leave();
     }
 
     void EndScreen(Ui ui)
@@ -514,13 +575,14 @@ public sealed partial class Main : Node3D
         int row = 0;
         void Row(string n, int x, int y) => ui.Text(cx - 118, 134 + row++ * 10, $"{n,-16}{x,7}{y,9}", Pal.White);
         Row("Units built", a.UnitsBuilt, b.UnitsBuilt); Row("Units lost", a.UnitsLost, b.UnitsLost); Row("Modules looted", a.ModulesFound, b.ModulesFound); Row("Damage", (int)a.DamageDealt, (int)b.DamageDealt);
-        ui.Text(cx - 118, 178, $"Time {(int)W.Seconds / 60}:{(int)W.Seconds % 60:00}   Seed {W.Options.Seed}", Pal.Grey);
+        ui.Text(cx - 118, 178, $"Time {(int)W.Seconds / 60}:{(int)W.Seconds % 60:00}   Seed {W.Options.Seed}" + (_level > 0 ? "   " + Levels[_level].name : ""), Pal.Grey);
         if (_log is { Failure: null, SummaryPath: { } saved }) ui.Text(cx - 118, 214, "Log: playtests/" + Path.GetFileName(saved), Pal.Dark);
-        if (ui.Button(new(cx - 90, 194, 80, 18), "AGAIN")) { Seed++; Start(false); }
-        else if (ui.Button(new(cx + 10, 194, 80, 18), "MENU")) Leave();
+        if (ui.Button(new(cx - 119, 194, 76, 18), "PLANS", tip: "See every unit plan both sides used, and how it did", colour: Pal.LCyan)) Plans.Open();
+        else if (ui.Button(new(cx - 38, 194, 76, 18), "AGAIN")) { Seed++; Start(false); }
+        else if (ui.Button(new(cx + 43, 194, 76, 18), "MENU")) Leave();
     }
 
-    public void Leave() { _log?.Close(); _log = null; Playing = false; Designer.Close(); View?.QueueFree(); View = null; }
+    public void Leave() { _log?.Close(); _log = null; Playing = false; Designer.Reset(); Plans.Close(); View?.QueueFree(); View = null; }
 
     // ---------------------------------------------------------------- automated checks
 
@@ -535,7 +597,7 @@ public sealed partial class Main : Node3D
         if (_args.TryGetValue("size", out var z)) { var p = z.Split('x'); GetWindow().Size = new(int.Parse(p[0]), int.Parse(p[1])); }
         string scene = _args["scene"];
         if (scene == "ui") { Start(true); _script = UiTest(); return; }
-        if (scene == "menu") { GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
         Start(scene is "arena" or "stress");
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
         if (scene == "stress")
@@ -557,6 +619,7 @@ public sealed partial class Main : Node3D
         if (_args.ContainsKey("auto")) Designer.Auto();
         if (_args.TryGetValue("hold", out var part)) { Designer.Hold(part); Ui.Feed(new InputEventMouseMotion { Position = new(24 + 48 * 3 + 20, 49 + 48 * 1 + 20) }); }
         if (_args.ContainsKey("paused")) Paused = true;
+        if (_args.ContainsKey("surrender")) { Send(new() { Type = CommandType.Surrender }); Advance(); if (_args.GetValueOrDefault("open") == "plans") Plans.Open(); }
         if (_args.TryGetValue("battle", out var n)) TestBattle(int.Parse(n));
         if (_args.ContainsKey("stage")) Stage();
         if (_args.TryGetValue("select", out var what))
@@ -754,6 +817,66 @@ public sealed partial class Main : Node3D
         EdgeScroll = false; yield return 0; stay = View.Focus; yield return 0; yield return 0;
         Check("edge scrolling can be turned off", View.Focus == stay);
         EdgeScroll = true; _edgeTest = false;
+
+        // Third pass: drafts, retreat, sneaking, settings, surrender, plans
+        Difficulty = 1; Start(false); yield return 0;
+        Check("difficulty reaches the match", W.Options.DamageBoost[0] == 1.25f && W.Options.DamageBoost[1] == 1);
+        Difficulty = 0;
+        Press(Key.G); yield return 0; yield return 0;
+        Check("no draft from an earlier match", Designer.IsOpen && Designer.Parts == 0 && !Designer.Dirty);
+        foreach (var _ in Click(Slot(0))) yield return 0;
+        foreach (var _ in Click(Cell(1, 2))) yield return 0;
+        foreach (var _ in Click(Filter(3))) yield return 0;
+        foreach (var _ in Click(Slot(0))) yield return 0;
+        foreach (var _ in Click(Cell(1, 1))) yield return 0;
+        Check("draft has two parts", Designer.Parts == 2 && Designer.Dirty);
+        Press(Key.G); yield return 0; Designer.Open(0); yield return 0;
+        Check("draft survives closing and NEW", Designer.Parts == 2);
+        foreach (var _ in Click(new(20, 25))) yield return 0;
+        Check("hero tab", Designer.Parts == 1 && !Designer.Dirty);
+        Press(Key.G); yield return 0; Designer.Open(0); yield return 0;
+        Check("draft survives another tab", Designer.Parts == 2);
+        foreach (var _ in Click(Cell(1, 1))) yield return 0;
+        Check("part picked up", Designer.Parts == 1);
+        Press(Key.G); yield return 0; Press(Key.G); yield return 0;
+        Check("a held part returns to its place", Designer.Parts == 2);
+        Press(Key.Enter); yield return 0; yield return 0; yield return 0; Skip(0.2f);
+        Check("draft saved", My.Designs.Count == 1 && !Designer.IsOpen);
+        Press(Key.G); yield return 0; yield return 0;
+        Check("the saved design opens clean", Designer.Parts == 2 && !Designer.Dirty);
+        foreach (var _ in Click(Cell(1, 1), MouseButton.Right)) yield return 0;
+        Check("removing a part is a change", Designer.Parts == 1 && Designer.Dirty);
+        Vector2 Below(int col, int row) => new(240 + 64 * col + 31, 184 + 17 * row + 7);
+        foreach (var _ in Click(Below(0, 2))) yield return 0;
+        Check("revert", Designer.Parts == 2 && !Designer.Dirty);
+        foreach (var _ in Click(Below(1, 1))) yield return 0;
+        yield return 0; Skip(0.2f); yield return 0;
+        Check("scrapped modules are back at once", My.Designs.Count == 0 && My.Modules.Values.All(o => o.State == ModuleState.Pool));
+        Press(Key.G); yield return 0;
+
+        var spy = W.SpawnUnit(0, new Design(4, [Put("body_walk", 1, 1), Put("wpn_cannon", 1, 0), Put("pas_stealth", 0, 1)], "Spy"), new NVec(20, 58));
+        View.Focus = new(20, 57); Select([spy.Id]); yield return 0; yield return 0;
+        Press(Key.Q); yield return 0;
+        Check("sneak cursor", Cursor == Mode.Sneak);
+        foreach (var _ in Click(At(24, 58))) yield return 0;
+        yield return 0; yield return 0;
+        Check("sneak order given", spy.Order.Type == OrderType.Sneak && Cursor == Mode.None);
+        Press(Key.R); yield return 0; yield return 0; yield return 0;
+        Check("retreat without loot", spy.Order.Type == OrderType.Move);
+
+        Press(Key.Escape); yield return 0;
+        Vector2 giveUp = new(Ui.Size.X / 2 - 45, 261);
+        foreach (var _ in Click(giveUp)) yield return 0;
+        Check("surrender asks first", W.Winner < 0 && Paused);
+        foreach (var _ in Click(giveUp)) yield return 0;
+        yield return 0; yield return 0; yield return 0;
+        Check("surrender ends the match", W.Winner == 1 && W.Surrendered == 0);
+        foreach (var _ in Click(new(Ui.Size.X / 2 - 80, 203))) yield return 0;
+        Check("plans open on the enemy", Plans.IsOpen && Plans.Side == 1 && Plans.Count > 0);
+        foreach (var _ in Click(new(50, 25))) yield return 0;
+        Check("own plans", Plans.Side == 0);
+        Press(Key.Escape); yield return 0;
+        Check("escape returns to the result", !Plans.IsOpen && !Paused);
         GD.Print(bad == 0 ? "UI TEST PASSED" : $"UI TEST FAILED: {bad}");
         _args["shot"] = ProjectSettings.GlobalizePath("res://../build/shots/ui.png");
         Shoot();
