@@ -44,7 +44,8 @@ public sealed partial class Main : Node3D
         Hud = new Hud(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
         GetWindow().MinSize = new(640, 360);
         Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
-        if (_args.ContainsKey("scene")) TestSetup(); else LoadSettings();
+        if (_args.ContainsKey("scene")) TestSetup();
+        else { LoadSettings(); if (OnSteamDeck()) DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen); }
     }
 
     // ---------------------------------------------------------------- settings
@@ -469,6 +470,15 @@ public sealed partial class Main : Node3D
         Hud.Hotkey(key);
     }
 
+    /// <summary>Steam sets the variable for games it starts; the board name (LCD and OLED model) covers a start from the desktop.</summary>
+    static bool OnSteamDeck()
+    {
+        if (!OperatingSystem.IsLinux()) return false;
+        if (System.Environment.GetEnvironmentVariable("SteamDeck") == "1") return true;
+        try { return File.ReadAllText("/sys/class/dmi/id/product_name").Trim() is "Jupiter" or "Galileo"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     static void Borderless()
     {
         bool full = DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Fullscreen;
@@ -878,7 +888,9 @@ public sealed partial class Main : Node3D
         Press(Key.Escape); yield return 0;
         Check("escape returns to the result", !Plans.IsOpen && !Paused);
         GD.Print(bad == 0 ? "UI TEST PASSED" : $"UI TEST FAILED: {bad}");
-        _args["shot"] = ProjectSettings.GlobalizePath("res://../build/shots/ui.png");
+        string shots = Path.Combine(Path.GetDirectoryName(LogFolder())!, "build", "shots"); // res:// is not a folder in an exported game
+        Directory.CreateDirectory(shots);
+        _args["shot"] = Path.Combine(shots, "ui.png");
         Shoot();
     }
 

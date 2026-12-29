@@ -36,5 +36,6 @@ Not judged by a person: how sneaking feels, the size of the ambush bonus, the di
 
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
-- Never run: Linux and Windows ARM64 builds, Steam Deck, RTX Spark.
+- Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen, the Deck's own controls (no gamepad support yet).
+- Never run: Windows ARM64 build, RTX Spark.
 - The AI can still need long to break a passive opponent on some seeds (seed 1: 30.5 minutes).
