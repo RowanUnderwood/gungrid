@@ -80,13 +80,22 @@ public sealed partial class WorldView : Node3D
 
     public float PixelsPerUnit => GetViewport().GetVisibleRect().Size.Y / ViewHeight;
 
+    static readonly bool OnDeck = Main.OnSteamDeck();
+
+    /// <summary>
+    /// Camera step in game pixels. The Deck's own LCD is too slow for the terrain dither: an odd step swaps most dark and lit
+    /// ground pixels at once and the ground flickers. Steps of two keep most of them. The window is larger on a docked monitor.
+    /// </summary>
+    int CameraStep => OnDeck && GetWindow().Size.Y <= 800 ? 2 : 1;
+
     void PlaceCamera()
     {
         // Snap the view to whole pixels, so the terrain dither and pixel edges stay still while scrolling.
         float ppu = PixelsPerUnit, half = 0.5f;
+        int step = CameraStep;
         var f = new Vector3(Focus.X, 0, Focus.Y);
-        float sx = MathF.Round(f.Dot(Right) * ppu), sy = MathF.Round(f.Dot(UpGround) * half * ppu);
-        if (Shake > 0) { sx += _rand.Next(-1, 2) * MathF.Ceiling(Shake); sy += _rand.Next(-1, 2) * MathF.Ceiling(Shake); }
+        float sx = MathF.Round(f.Dot(Right) * ppu / step) * step, sy = MathF.Round(f.Dot(UpGround) * half * ppu / step) * step;
+        if (Shake > 0) { float by = Math.Max(step, MathF.Ceiling(Shake)); sx += _rand.Next(-1, 2) * by; sy += _rand.Next(-1, 2) * by; }
         var g = Right * (sx / ppu) + UpGround * (sy / half / ppu);
         var back = new Vector3(1, 0, 1).Normalized() * MathF.Cos(MathF.PI / 6) + Vector3.Up * 0.5f;
         Camera.Size = ViewHeight;
