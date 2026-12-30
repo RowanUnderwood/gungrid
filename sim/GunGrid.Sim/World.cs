@@ -161,7 +161,7 @@ public sealed partial class World
         {
             // Mirrored like the map, so both sides face the same camps.
             float a = i * MathF.Tau / n + 0.6f + (at.Y > at.X ? 0 : MathF.PI);
-            var pos = at + new Vector2(MathF.Cos(a), MathF.Sin(a)) * 1.7f;
+            var pos = at + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * 1.7f;
             var e = SpawnUnit(Neutral, Guards.For(tier, i), pos, a);
             e.Home = pos;
             e.Sight = 6; // guards mind their chest, not the whole valley
@@ -310,7 +310,7 @@ public sealed partial class World
         for (int i = 0; i < 12; i++)
         {
             float a = i * 2.4f, r = 0.5f + i * 0.1f;
-            var p = near + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+            var p = near + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * r;
             if (!Map.Passable((int)p.X, (int)p.Y, BodyType.Walking) || !Map.LineClear(near, p, BodyType.Walking)) continue;
             if (Entities.Any(e => e.Kind == Kind.Item && Vector2.DistanceSquared(e.Pos, p) < 0.16f)) continue;
             near = p;

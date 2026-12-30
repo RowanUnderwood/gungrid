@@ -1,2 +1,5 @@
 * text=auto
 *.sh text eol=lf
+# The same bytes everywhere: the fingerprint of the rules is made from these, and multiplayer compares it.
+*.cs text eol=lf
+data/*.json text eol=lf

@@ -85,7 +85,7 @@ public sealed partial class World
         else if (d == null) u = AddWorker(e.Team, FreeSpot(exit, 0.3f, BodyType.Walking));
         else
         {
-            u = SpawnUnit(e.Team, d, FreeSpot(exit, d.Stats.Radius, d.Body), MathF.Atan2(dir.Y, dir.X));
+            u = SpawnUnit(e.Team, d, FreeSpot(exit, d.Stats.Radius, d.Body), SimMath.Atan2(dir.Y, dir.X));
             u.BornGroup = e.AutoGroup;
             t.UnitsBuilt++;
         }
@@ -170,7 +170,7 @@ public sealed partial class World
                 {
                     // Spread the group around the point in a spiral.
                     float a = i * 2.39996f, r = gap * 0.55f * MathF.Sqrt(i);
-                    var p = Vector2.Clamp(pos + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r, new(0.6f), new(Map.Size - 0.6f));
+                    var p = Vector2.Clamp(pos + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * r, new(0.6f), new(Map.Size - 0.6f));
                     if (!Map.LineClear(pos, p, group[i].Body)) p = pos;
                     bool attack = c.Type == CommandType.AttackMove && group[i].Mounts.Length > 0;
                     // Workers have nothing to silence; as with a move, they look for work on arrival.

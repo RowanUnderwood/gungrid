@@ -108,7 +108,7 @@ public static class DesignSearch
         float hp = s.MaxHp + s.MaxShield * 1.4f;
         float speed = s.Body == BodyType.Structure ? 1 : (s.Body == BodyType.Flying ? 1.25f : 1) * (0.7f + 0.3f * Math.Min(1.4f, s.Speed / 2.6f));
         float extra = 1 + (s.Stealth ? 0.15f : 0) + (s.DetectRange > 0 ? 0.05f : 0) + (s.SightBonus > 0 ? 0.04f : 0) + (s.Anchor ? 0.2f : 0) + (s.ReplicateSeconds > 0 ? 0.3f : 0);
-        return MathF.Sqrt((main + rest * 0.3f) * hp) * speed * extra / MathF.Pow(60 + s.Carbon + s.Silicon * 1.3f, 0.55f);
+        return MathF.Sqrt((main + rest * 0.3f) * hp) * speed * extra / SimMath.Pow(60 + s.Carbon + s.Silicon * 1.3f, 0.55f);
     }
 }
 
@@ -294,7 +294,7 @@ public sealed class Bot
         for (int i = 0; i < 150; i++)
         {
             float a = _rng.Range(0, MathF.Tau), r = _rng.Range(4.5f, 9f + i * 0.06f); // look further out as the base fills up
-            var p = _home + (forward ? dir * 4 : dir * 1.5f) + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+            var p = _home + (forward ? dir * 4 : dir * 1.5f) + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * r;
             p = new(MathF.Round(p.X), MathF.Round(p.Y));
             float off = size % 2 == 1 ? 0.5f : 0;
             p += new Vector2(off);
@@ -401,7 +401,7 @@ public sealed class Bot
         if (seen < 200 || dps <= 0) return s;
         float fit = 0;
         for (int b = 0; b < 4; b++) fit += _seen[b] / seen * d.Stats.Mounts.Sum(m => m.Dps * ModuleDb.Multiplier(m.Def.DamageType, (BodyType)b)) / dps;
-        return s * MathF.Pow(Math.Max(0.1f, fit), 1.5f);
+        return s * SimMath.Pow(Math.Max(0.1f, fit), 1.5f);
     }
 
     void Production()

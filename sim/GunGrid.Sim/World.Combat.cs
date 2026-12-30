@@ -9,7 +9,7 @@ public sealed partial class World
     const float FacingHorizon = 3f; // seconds of fire a turn is weighed against
 
     static float Wrap(float a) { while (a > MathF.PI) a -= MathF.Tau; while (a < -MathF.PI) a += MathF.Tau; return a; }
-    static float AngleTo(Vector2 a, Vector2 b) => MathF.Atan2(b.Y - a.Y, b.X - a.X);
+    static float AngleTo(Vector2 a, Vector2 b) => SimMath.Atan2(b.Y - a.Y, b.X - a.X);
     static float Turn(float from, float to, float max) => Wrap(from + Math.Clamp(Wrap(to - from), -max, max));
     static float SlowFactor(Entity e, float now) => now < e.SlowUntil ? 1 - e.Slow : 1;
 
@@ -153,7 +153,7 @@ public sealed partial class World
         if (m.Omni) return true;
         // Large or close targets fill more of the arc.
         float dist = Math.Max(0.2f, Vector2.Distance(e.Pos, target.Pos));
-        float half = m.Arc * MathF.PI / 180 + MathF.Atan(target.Radius * 0.6f / dist);
+        float half = m.Arc * MathF.PI / 180 + SimMath.Atan(target.Radius * 0.6f / dist);
         return MathF.Abs(Wrap(AngleTo(e.Pos, target.Pos) - e.Facing - m.Dir * MathF.PI / 2)) <= half;
     }
 
@@ -218,7 +218,7 @@ public sealed partial class World
     void Fire(Entity e, Mount m, Entity target, bool ambush)
     {
         float power = e.DamageMul * (ambush ? AmbushDamage : 1);
-        float cos = MathF.Cos(e.Facing), sin = MathF.Sin(e.Facing);
+        float cos = SimMath.Cos(e.Facing), sin = SimMath.Sin(e.Facing);
         // Grid right is (-sin, cos) and grid front is (cos, sin) in world space.
         var muzzle = e.Pos + (new Vector2(-sin, cos) * m.OffX - new Vector2(cos, sin) * m.OffY) * Design.CellSize;
         float dist = Vector2.Distance(muzzle, target.Pos);
@@ -229,7 +229,7 @@ public sealed partial class World
         {
             float fan = m.Shots > 1 ? (s - (m.Shots - 1) / 2f) * 7f : 0;
             float a = baseAngle + (fan + _combat.Range(-m.Spread, m.Spread) * 0.5f) * MathF.PI / 180;
-            var dir = new Vector2(MathF.Cos(a), MathF.Sin(a));
+            var dir = new Vector2(SimMath.Cos(a), SimMath.Sin(a));
             bool crit = m.CritChance > 0 && _combat.NextFloat() < m.CritChance;
             var p = new Projectile
             {
@@ -288,8 +288,8 @@ public sealed partial class World
             }
             if (best != null)
             {
-                float speed = p.Vel.Length(), a = Turn(MathF.Atan2(p.Vel.Y, p.Vel.X), AngleTo(p.Pos, best.Pos), p.Homing * Dt);
-                p.Vel = new Vector2(MathF.Cos(a), MathF.Sin(a)) * speed;
+                float speed = p.Vel.Length(), a = Turn(SimMath.Atan2(p.Vel.Y, p.Vel.X), AngleTo(p.Pos, best.Pos), p.Homing * Dt);
+                p.Vel = new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * speed;
             }
         }
         p.Pos += p.Vel * Dt;
@@ -307,7 +307,7 @@ public sealed partial class World
             }
             if (hit == null) return p.Life > 0;
             p.Hits[p.HitCount++ % p.Hits.Length] = hit.Id;
-            var at = Vector2.Lerp(p.Prev, p.Pos, first);
+            var at = SimMath.Lerp(p.Prev, p.Pos, first);
             if (p.Splash > 0) Explode(p, at, hit);
             else Strike(p, hit, p.Damage, at);
             if (p.Chain > 0) ChainFrom(p, hit);

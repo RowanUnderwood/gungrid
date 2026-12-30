@@ -106,7 +106,7 @@ public sealed class Map
         int px = (int)a.X, py = (int)a.Y;
         for (int i = 1; i <= steps; i++)
         {
-            var p = Vector2.Lerp(a, b, i / (float)steps);
+            var p = SimMath.Lerp(a, b, i / (float)steps);
             int x = (int)p.X, y = (int)p.Y;
             if (x == px && y == py) continue;
             if (!Inside(x, y) || !CanStep(px, py, x, y, body)) return false;

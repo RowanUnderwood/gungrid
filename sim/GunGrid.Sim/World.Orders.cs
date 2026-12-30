@@ -136,14 +136,14 @@ public sealed partial class World
                     var dir = Vector2.Normalize(to);
                     float speed = top * slow * Map.SpeedFactor(e.Pos, e.Body);
                     if (Vector2.Distance(e.Waypoint, g) < 0.01f) speed = Math.Min(speed, Math.Max(0.6f, left * 4)); // ease in
-                    float heading = MathF.Atan2(dir.Y, dir.X);
+                    float heading = SimMath.Atan2(dir.Y, dir.X);
                     bool fighting = e.TargetId != 0 && e.Body != BodyType.Driving;
                     if (!fighting) e.Facing = Turn(e.Facing, heading, e.TurnRate * slow * Dt);
                     if (e.Body == BodyType.Driving)
                     {
                         // Rovers only roll the way they point.
-                        float align = MathF.Cos(Wrap(heading - e.Facing));
-                        desired = new Vector2(MathF.Cos(e.Facing), MathF.Sin(e.Facing)) * speed * Math.Max(0, align * align * MathF.Sign(align));
+                        float align = SimMath.Cos(Wrap(heading - e.Facing));
+                        desired = new Vector2(SimMath.Cos(e.Facing), SimMath.Sin(e.Facing)) * speed * Math.Max(0, align * align * MathF.Sign(align));
                     }
                     else desired = dir * speed;
                 }
@@ -201,7 +201,7 @@ public sealed partial class World
         for (int i = 0; i < 60; i++)
         {
             float a = i * 2.39996f, r = 0.6f + 0.28f * MathF.Sqrt(i) + radius;
-            var p = near + new Vector2(MathF.Cos(a), MathF.Sin(a)) * r;
+            var p = near + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * r;
             if (Map.Passable((int)p.X, (int)p.Y, body) && !Near(p, radius).Any(o => o.Mobile)) return p;
         }
         return near;
@@ -255,7 +255,7 @@ public sealed partial class World
         }
         if (site == null || EdgeDistance(e, site) < 1.6f) return null;
         float a = e.Id * 2.4f;
-        return site.Pos + new Vector2(MathF.Cos(a), MathF.Sin(a)) * (site.Footprint * 0.7f + 0.7f);
+        return site.Pos + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * (site.Footprint * 0.7f + 0.7f);
     }
 
     Vector2? StepGather(Entity e, ref float stop)
