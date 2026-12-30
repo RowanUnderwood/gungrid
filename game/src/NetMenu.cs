@@ -264,7 +264,7 @@ public sealed class NetMenu(Main m)
         void Row(float y, Player p, bool ready, string who) { ui.Text(l, y, $"{p.Name,-13}{who,-7}{p.Platform,-18}", Pal.White); ui.Text(cx + 100, y, ready ? "READY" : "not yet", ready ? Pal.LGreen : Pal.Grey); }
         Row(140, s.Me, s.Ready, "(you)"); if (s.Other != null) Row(154, s.Other, s.OtherReady, "");
         ui.Text(l, 180, "Map   Ceres Cut\nHero  Standard, abilities rolled per match", Pal.Grey);
-        ui.Text(l, 210, "Both computers save the match log: names, systems,\ncontrols and every order.", Pal.Grey);
+        ui.Text(l, 210, "Both computers save the match log: names, systems,\ncontrols, every order. A player who shares play data\nalso shares the other's.", Pal.Grey);
         if (s.Stopped != null) ui.Text(l, 240, Ui.Wrap($"The last match was stopped: {s.Stopped}", 53), Pal.Yellow);
         if (ui.Button(new(cx - 80, 264, 160, 22), "READY", on: s.Ready, colour: Pal.LGreen, tip: "The match starts when both are ready")) s.SetReady(!s.Ready);
         if (ui.Button(new(cx - 40, 308, 80, 18), "LEAVE")) Back();

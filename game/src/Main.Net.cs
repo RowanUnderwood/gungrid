@@ -96,7 +96,51 @@ public sealed partial class Main
             if (_pausing > 0) Note(NoteKind.Resume, _pausing);
         }
         _designing = _pausing = 0;
-        _log.Close(); _log = null;
+        _log.Close();
+        if (_shareData && W.Seconds >= 30 && _log is { Failure: null, SummaryPath: { } done }) Sharing.Add(done);
+        _log = null;
+    }
+
+    // ---------------------------------------------------------------- sharing the logs
+
+    public Share Sharing = null!;
+    bool _shareData, _dataOpen;
+
+    void DataScreen(Ui ui)
+    {
+        float cx = ui.Size.X / 2, l = cx - 158;
+        ui.Panel(new(cx - 170, 112, 340, 222)); ui.Text(l, 120, "PLAY DATA", Pal.LCyan);
+        ui.Text(l, 134, "Every match is saved as a log. Logs show the\ndeveloper what works and what does not.", Pal.White);
+        ui.Text(l, 158, "A log holds: every order, results, the names entered,\nsystem type, controls, ping and game version. Against\nother players that includes their name and orders.", Pal.Grey);
+        bool can = Sharing.Possible;
+        if (ui.Button(new(l, 192, 316, 18), can ? $"SHARE PLAY DATA: {(_shareData ? "ON" : "OFF")}" : "SHARE PLAY DATA: NOT AVAILABLE YET", can, on: can && _shareData, tip: can ? "Mails the log of each match to the developer when it ends" : "This version has no address to send to. You can send logs yourself."))
+        {
+            _shareData = !_shareData; SaveSettings();
+            if (!_shareData) Sharing.Forget();
+        }
+        ui.Text(l, 214, can ? _shareData ? "Each match from now on is sent when it ends." : "Nothing is sent." : "", Pal.Grey); ui.Text(l, 224, Sharing.News, Pal.LGreen);
+        ui.Text(l, 240, "To send logs yourself: attach the newest .md and\n.jsonl files from this folder to a mail or message.", Pal.White);
+        string folder = LogFolder();
+        ui.Text(l, 262, folder.Length > 52 ? "..." + folder[^49..] : folder, Pal.Grey);
+        if (ui.Button(new(l, 276, 150, 18), "OPEN LOG FOLDER")) { try { Directory.CreateDirectory(folder); OS.ShellOpen(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+        if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) _dataOpen = false;
+    }
+
+    /// <summary>--scene=share --relay=http://127.0.0.1:PORT --logs=FOLDER: plays a short match and shares it. tools/share/test.py checks the rest.</summary>
+    IEnumerator<int> ShareTest()
+    {
+        _shareData = true;
+        _args["log"] = "1";
+        for (int match = 0; match < 2; match++)
+        {
+            Seed++; Start(false); for (int i = 0; i < 40 * World.TicksPerSecond; i++) Advance();
+            Leave(); yield return 0;
+        }
+        ulong end = Time.GetTicksMsec() + 15000;
+        while (Sharing.News == "" && Time.GetTicksMsec() < end) yield return 0;
+        for (int i = 0; i < 100; i++) yield return 0;
+        GD.Print("news: " + Sharing.News);
+        GetTree().Quit();
     }
 
     // ---------------------------------------------------------------- test: two copies of the game, --role=host and --role=guest
@@ -115,7 +159,7 @@ public sealed partial class Main
             Pad.MoveTo(at); yield return 0;
             foreach (var _ in Tap(JoyButton.A)) yield return 0;
         }
-        void Snap(string name) { if (_args.TryGetValue("shots", out var dir)) GetViewport().GetTexture().GetImage().SavePng(Path.Combine(dir, $"net-{_args["role"]}-{name}.png")); }
+        void Snap(string name) { if (_args.TryGetValue("shots", out var dir) && DisplayServer.GetName() != "headless") GetViewport().GetTexture().GetImage().SavePng(Path.Combine(dir, $"net-{_args["role"]}-{name}.png")); }
 
         Net.Port = int.Parse(_args["port"]); Net.Name = host ? "Ann" : "Bob";
         if (!host) { Pad.Feed(new InputEventJoypadButton { Device = Pad.TestDevice, ButtonIndex = JoyButton.DpadUp, Pressed = true }); Pad.Feed(new InputEventJoypadButton { Device = Pad.TestDevice, ButtonIndex = JoyButton.DpadUp }); }

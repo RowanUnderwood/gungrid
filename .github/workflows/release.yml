@@ -1,0 +1,99 @@
+# Builds the downloads for all platforms and plays a multiplayer match with each. A tag such as v0.1.0 also publishes them;
+# without a tag they are only kept here as artifacts.
+name: Release
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths: [".github/workflows/release.yml", "tools/export.sh", "tools/nettest.sh", "tools/share/**", "game/export_presets.cfg", "game/project.godot"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.8-stable
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - id: version
+        run: |
+          v="$(sed -n 's/^config\/version="\(.*\)"$/\1/p' game/project.godot)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then echo "Tag $GITHUB_REF_NAME does not match version $v in game/project.godot"; exit 1; fi
+      - run: dotnet test sim/GunGrid.Sim.Tests
+      - run: dotnet test sim/GunGrid.Net.Tests
+      - run: node tools/share/relay.test.mjs
+      - name: Godot and its export templates
+        run: |
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION"
+          editor="Godot_v${GODOT_VERSION}_mono_linux_x86_64.zip"; templates="Godot_v${GODOT_VERSION}_mono_export_templates.tpz"
+          mkdir dl; cd dl
+          curl -fsSLO "$base/$editor"; curl -fsSLO "$base/$templates"; curl -fsSLO "$base/SHA512-SUMS.txt"
+          grep -E " ($editor|$templates)$" SHA512-SUMS.txt | sha512sum -c -
+          mkdir -p ../.tools/godot; unzip -q "$editor" -d ../.tools/godot
+          home="$(dirname "$(find ../.tools/godot -name 'Godot_*_mono_linux.x86_64' -type f)")"
+          touch "$home/._sc_" # keeps everything the editor writes beside it
+          unzip -q "$templates" 'templates/version.txt' 'templates/linux_*.x86_64' 'templates/windows_*_x86_64*.exe' 'templates/windows_*_arm64*.exe'
+          mkdir -p "$home/editor_data/export_templates"; mv templates "$home/editor_data/export_templates/$(cat templates/version.txt)"
+          rm "$editor" "$templates"
+      - name: Build
+        run: |
+          . tools/env.sh
+          dotnet build game/GunGrid.csproj
+          "$GODOT" --headless --path game --import
+          bash tools/export.sh
+      - name: Pack
+        run: |
+          v="${{ steps.version.outputs.version }}"; mkdir -p build/out
+          for t in windows-x64 windows-arm64 linux-x64; do
+            rm -rf pack; mkdir pack; cp -r "build/$t" pack/GunGrid
+            cp LICENSE pack/GunGrid/LICENSE.txt; cp THIRD-PARTY.txt pack/GunGrid/
+            if [ $t = linux-x64 ]; then tar -C pack -czf "build/out/GunGrid-$v-$t.tar.gz" GunGrid; else (cd pack && zip -qr "../build/out/GunGrid-$v-$t.zip" GunGrid); fi
+          done
+          ls -l build/out
+      - uses: actions/upload-artifact@v7
+        with: { name: downloads, path: build/out }
+  play:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: windows-x64, file: GunGrid.exe }
+          - { os: windows-11-arm, target: windows-arm64, file: GunGrid.exe }
+          - { os: ubuntu-latest, target: linux-x64, file: GunGrid.x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: downloads, path: downloads }
+      - name: Unpack as a player would
+        run: |
+          mkdir try; cd try
+          case "${{ matrix.target }}" in linux*) tar -xzf ../downloads/*-linux-x64.tar.gz ;; *) 7z x ../downloads/*-${{ matrix.target }}.zip > /dev/null ;; esac
+          ls GunGrid
+      - name: Play a match between two copies
+        run: HEADLESS=1 bash tools/nettest.sh 40 "$PWD/try/GunGrid/${{ matrix.file }}"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "match-${{ matrix.target }}", path: build/nettest }
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, play]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: downloads, path: downloads }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" downloads/* --prerelease --title "GunGrid ${{ needs.build.outputs.version }}" --notes-file docs/RELEASE_NOTES.md

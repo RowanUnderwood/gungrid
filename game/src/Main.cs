@@ -46,11 +46,12 @@ public sealed partial class Main : Node3D
         var layer = new CanvasLayer(); AddChild(layer);
         Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click"), Reword = Reword, Top = u => { Pad.Hints(u); if (Pad.Drives && !Pad.Wheel.IsOpen) u.Pointer(); } }; layer.AddChild(Ui);
         Net = new NetMenu(this);
+        Sharing = new Share(LogFolder(), _args.GetValueOrDefault("relay", ShareAddress.Relay));
         Hud = new Hud(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
         GetWindow().MinSize = new(640, 360);
         Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
         if (_args.ContainsKey("scene")) TestSetup();
-        else { LoadSettings(); if (OnSteamDeck()) DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen); }
+        else { LoadSettings(); if (_shareData) Sharing.Send(); if (OnSteamDeck()) DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen); }
     }
 
     // ---------------------------------------------------------------- settings
@@ -60,7 +61,7 @@ public sealed partial class Main : Node3D
     public int Difficulty;
     sealed record Settings(int Difficulty = 0, bool EdgeScroll = true, bool SlowMo = true, bool Muted = false,
         int PadStyle = 0, float PadSpeed = 1, bool PadSlowWheel = true, bool PadRumble = true,
-        string Name = "", int Port = GunGrid.Net.Session.DefaultPort, string JoinAddress = "");
+        string Name = "", int Port = GunGrid.Net.Session.DefaultPort, string JoinAddress = "", bool ShareData = false);
 
     /// <summary>Beside the match logs' folder, for the same reason.</summary>
     static string SettingsFile => Path.Combine(Path.GetDirectoryName(LogFolder())!, "gungrid-settings.json");
@@ -72,7 +73,7 @@ public sealed partial class Main : Node3D
             if (!File.Exists(SettingsFile) || System.Text.Json.JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile)) is not { } s) return;
             (Difficulty, EdgeScroll, SlowMo, Sfx.Muted) = (Math.Clamp(s.Difficulty, 0, Levels.Length - 1), s.EdgeScroll, s.SlowMo, s.Muted);
             (Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble) = (Math.Clamp(s.PadStyle, 0, 3), Math.Clamp(s.PadSpeed, 0.5f, 2), s.PadSlowWheel, s.PadRumble);
-            (Net.Name, Net.Port, Net.Address) = (NetMenu.Trim(s.Name, 12), s.Port is > 0 and < 65536 ? s.Port : Net.Port, NetMenu.Trim(s.JoinAddress, 40));
+            (Net.Name, Net.Port, Net.Address) = (NetMenu.Trim(s.Name, 12), s.Port is > 0 and < 65536 ? s.Port : Net.Port, NetMenu.Trim(s.JoinAddress, 40)); _shareData = s.ShareData;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { GD.Print("Settings not read: " + e.Message); }
     }
@@ -80,7 +81,7 @@ public sealed partial class Main : Node3D
     public void SaveSettings()
     {
         if (_args.ContainsKey("scene")) return; // tests must not change the player's settings
-        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted, Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble, Net.Name, Net.Port, Net.Address))); }
+        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted, Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble, Net.Name, Net.Port, Net.Address, _shareData))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { GD.Print("Settings not saved: " + e.Message); }
     }
 
@@ -280,7 +281,7 @@ public sealed partial class Main : Node3D
     /// <summary>One step back out of whatever is open; with nothing open, drops the selection.</summary>
     public void Back()
     {
-        if (!Playing) { if (Net.IsOpen) Net.Back(); else _settingsOpen = HelpOpen = false; return; }
+        if (!Playing) { if (Net.IsOpen) Net.Back(); else if (_dataOpen) _dataOpen = false; else _settingsOpen = HelpOpen = false; return; }
         if (Plans.IsOpen) Plans.Close();
         else if (Designer.IsOpen) Designer.OnKey(Key.Escape);
         else if (Cursor != Mode.None) Cursor = Mode.None;
@@ -368,7 +369,7 @@ public sealed partial class Main : Node3D
         if (ev is InputEventJoypadButton or InputEventJoypadMotion) { Pad.Feed(ev); return; }
         if (!Pad.Feeding && Pad.Other(ev)) return;
         Ui.Feed(ev);
-        if (!Playing || View == null) { if (ev is InputEventKey { Pressed: true } typed) { if (typed.Keycode == Key.F11) { if (!typed.Echo) Borderless(); } else Net.OnKey(typed); } return; }
+        if (!Playing || View == null) { if (ev is InputEventKey { Pressed: true } typed) { if (typed.Keycode == Key.F11) { if (!typed.Echo) Borderless(); } else if (typed.Keycode == Key.Escape && !Net.IsOpen) { if (!typed.Echo) Back(); } else Net.OnKey(typed); } return; }
         if (ev is InputEventKey { Pressed: true, Echo: false } k) { OnKey(k); return; }
         if (ev is InputEventMouseMotion m)
         {
@@ -628,9 +629,10 @@ public sealed partial class Main : Node3D
         ui.Fill(new(0, 0, ui.Size.X, ui.Size.Y), Pal.Black);
         ui.DrawSetTransform(new(cx - 7 * 24 / 2f, y), 0, new(4, 4)); ui.Text(0, 0, "GUNGRID", Pal.LCyan); ui.DrawSetTransform(Vector2.Zero);
         ui.Text(cx - 28 * 3, y + 38, "Build it. Break it. Loot it.", Pal.Yellow);
+        if (_dataOpen) { DataScreen(ui); return; }
         if (_settingsOpen)
         {
-            ui.Panel(new(cx - 130, 114, 260, 210)); ui.Text(cx - 118, 122, "DIFFICULTY, from the next match on", Pal.Grey);
+            ui.Panel(new(cx - 130, 114, 260, 228)); ui.Text(cx - 118, 122, "DIFFICULTY, from the next match on", Pal.Grey);
             for (int i = 0; i < Levels.Length; i++)
                 if (ui.Button(new(cx - 119 + i * 80, 134, 78, 18), Levels[i].name, on: Difficulty == i, tip: Levels[i].tip)) { Difficulty = i; SaveSettings(); }
             ui.Text(cx - 118, 157, Levels[Difficulty].tip, Pal.LGreen);
@@ -644,7 +646,8 @@ public sealed partial class Main : Node3D
             if (ui.Button(new(cx + 1, 241, 118, 15), $"POINTER: {Pad.Speed * 100:0}%", tip: "How fast the stick moves the pointer")) { Pad.Speed = Pad.Speed >= 1.99f ? 0.5f : Pad.Speed + 0.25f; SaveSettings(); }
             if (Switch(259, "SLOW-MO IN WHEELS", Pad.SlowWheel, "The match runs at a quarter of its speed while a command wheel is open")) { Pad.SlowWheel = !Pad.SlowWheel; SaveSettings(); }
             if (Switch(277, "RUMBLE", Pad.Rumble, "A short buzz when you are attacked out of view")) { Pad.Rumble = !Pad.Rumble; SaveSettings(); }
-            if (ui.Button(new(cx - 40, 300, 80, 18), "BACK")) _settingsOpen = false;
+            if (ui.Button(new(cx - 119, 295, 238, 15), $"PLAY DATA... (sharing {(_shareData && Sharing.Possible ? "ON" : "OFF")})", tip: "The match logs: where they are, and sending them to the developer")) _dataOpen = true;
+            if (ui.Button(new(cx - 40, 318, 80, 18), "BACK")) _settingsOpen = false;
             return;
         }
         if (Net.IsOpen) { Net.Draw(ui); return; }
@@ -723,8 +726,9 @@ public sealed partial class Main : Node3D
         string scene = _args["scene"];
         if (scene == "ui") { Start(true); _script = UiTest(); return; }
         if (scene == "pad") { Start(true); int bad = 0; _script = Only(); return; IEnumerator<int> Only() { foreach (var _ in PadTest((what, ok) => { GD.Print($"{(ok ? "ok  " : "FAIL")} {what}"); if (!ok) bad++; })) yield return 0; GD.Print(bad == 0 ? "PAD TEST PASSED" : $"PAD TEST FAILED: {bad}"); Shoot(); } }
+        if (scene == "share") { _script = ShareTest(); return; }
         if (scene == "net") { _script = NetTest(); return; }
-        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
         Start(scene is "arena" or "stress");
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
         if (scene == "stress")
@@ -1219,7 +1223,7 @@ public sealed partial class Main : Node3D
     {
         if (!_args.TryGetValue("scene", out var scene)) return;
         _testClock += delta; _frames++;
-        if (scene is "ui" or "pad" or "net") return;
+        if (scene is "ui" or "pad" or "net" or "share") return;
         if (scene == "stress")
         {
             if (_testClock < 2) return;

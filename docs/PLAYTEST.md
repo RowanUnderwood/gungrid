@@ -1,13 +1,15 @@
 # Playtest notes, 27 December 2026 (second pass)
 
 ## Match logs
-Each skirmish writes two files to `playtests/`, updated every 30 seconds:
+Each skirmish and multiplayer match writes two files to `playtests/`, updated every 30 seconds:
 - **`DATE-SEED.md`**: summary of about 4,000 characters. Income, bank, cap, army and workers over time, events, the largest fights with value lost, results per design, purchases, idle worker time, time in the designer. Read this first.
 - **`DATE-SEED.jsonl`**: seed and every command. `GunGrid.Headless replay FILE` runs the match again and checks it against the recording. `--from 300 --to 330` prints that window in detail.
 
+The summary also names the controls of each player (*Mouse and keyboard*, *Xbox controller*, *PS5 controller*, *Steam Deck controls*) with their share of the match, the game version, both systems, LAN, VPN or internet, ping, and waits. In the `.jsonl` these are lines with `n`: what happened, for which side, on which tick. In multiplayer both computers write the same files. Only when a player leaves or the line breaks do the last ticks differ, as the guest is always a little behind.
+
 The first line of the `.jsonl` also holds the difficulty (`boost`), and a surrender is an ordinary command, so both are repeated.
 
-A replay is exact only on the same rules. Each log stores a fingerprint of the rules and the replay warns when it differs.
+A replay is exact only on the same rules, on any system. Each log stores a fingerprint of the rules and the replay warns when it differs.
 
 ## Results from automated matches
 | Check | Result |
@@ -39,6 +41,11 @@ Not judged by a person: how sneaking feels, the size of the ambush bonus, the di
 - New units and the hero join group 1; units put into another group leave it.
 - Controller support is tested with made-up controller events (`--scene=pad`, also part of `--scene=ui`). Stress test on a Steam Deck unchanged: about 2.3 ms average.
 - Not tried by hand yet: Deck controls and touchpads through Steam, real Xbox and PS5 controllers (cable and Bluetooth), rumble, pointer speed, a whole match without mouse and keyboard.
+
+## Multiplayer pass, 30 December 2026
+- Matches recorded on Linux x64 replay exactly on Windows x64, Windows ARM64 and Linux ARM64. Sine, arctangent and powers had to be replaced for it, so logs from before no longer replay. The 300 seeds: wins by side 145 : 148, median 10.5 minutes, as before.
+- Two copies of the game on one computer play, pause, surrender and start again (`tools/nettest.sh`).
+- Not tried yet: two real computers, the internet, opening the port through a router, how lag feels, controller against mouse between people.
 
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.

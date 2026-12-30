@@ -25,8 +25,10 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **Hero:** carries up to 6 modules; they count only once brought home. Death drops them. Bringing the hero back costs more each time and takes a place in the main base queue.
 - **Mined-out deposits** still give a trickle, so a match cannot run dry.
 - **Slow-mo:** 25% speed while the designer is open (T toggles).
-- **Match logs:** every skirmish is recorded in `playtests/`; see `PLAYTEST.md`. Surrender (pause screen) ends one with a proper result.
-- **Simulation:** 30 ticks per second, seeded. Same seed and commands give the same match on the same build and CPU type; other combinations are not promised.
+- **Multiplayer:** two players, `sim/GunGrid.Net`. Both run the whole match and only orders travel (lockstep). The host collects them into one turn per tick and holds its own back for one round trip, up to 0.2 s, so that hosting is no advantage. Every second both compare a hash of the state; if it differs, the match stops. Each side's program knows the whole state, so a modified one could show the map. Not encrypted. No rejoining.
+- **In multiplayer** damage is as on Normal, there is no slow-mo, and a pause by either player stops both. You always see yourself in cyan.
+- **Match logs:** every skirmish and multiplayer match is recorded in `playtests/`; see `PLAYTEST.md`. Surrender (pause screen) ends one with a proper result.
+- **Simulation:** 30 ticks per second, seeded. Same seed and commands give the same match on Windows and Linux, x64 and ARM64, as long as the rules are the same. `SimMath` replaces the system's sine, arctangent and powers for this; `.github/workflows/determinism.yml` checks it.
 - **Colours:** shaders output exact 16-colour Tandy values. Interface lines also use one extra dark grey (#333333).
 
-**Not in this build:** drones, time bubble, minelayer, melee, medic, auto-buffs, luck, merchant's favor, campaign, other factions, procedural maps, multiplayer, controllers, music, generated art and voices.
+**Not in this build:** drones, time bubble, minelayer, melee, medic, auto-buffs, luck, merchant's favor, campaign, other factions, procedural maps, music, generated art and voices.
