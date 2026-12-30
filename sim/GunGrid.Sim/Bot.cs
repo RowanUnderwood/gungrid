@@ -180,7 +180,9 @@ public sealed class Bot
     }
 
     int Mirror => _t.Index == 0 ? 1 : -1;
-    void Do(Command c) { c.Team = _t.Index; _w.Submit(c); }
+    /// <summary>Where its orders go, if not straight into the world: for tests over a network.</summary>
+    public Action<Command>? Divert { get; init; }
+    void Do(Command c) { c.Team = _t.Index; if (Divert != null) Divert(c); else _w.Submit(c); }
     IEnumerable<Entity> Own(Kind k) => _w.Entities.Where(e => e.Team == _t.Index && e.Kind == k);
     IEnumerable<Entity> Enemies => _w.Entities.Where(e => e.Team == 1 - _t.Index && e.Targetable && _w.CanSee(_t.Index, e));
 

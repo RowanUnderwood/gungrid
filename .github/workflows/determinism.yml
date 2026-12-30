@@ -43,3 +43,4 @@ jobs:
           done
           exit $failed
       - run: dotnet test sim/GunGrid.Sim.Tests
+      - run: dotnet test sim/GunGrid.Net.Tests

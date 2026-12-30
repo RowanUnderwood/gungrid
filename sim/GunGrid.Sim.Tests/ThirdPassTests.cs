@@ -243,3 +243,32 @@ public class ThirdPassTests
         Assert.All(shots, p => { Assert.Equal(fromAir, p.FromAir); Assert.Equal(toAir, p.ToAir); Assert.InRange(p.AimDistance, 1, 9); });
     }
 }
+
+public class MatchNoteTests
+{
+    [Fact]
+    public void LogNamesControlsPingAndPauses()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var w = new World(new() { Seed = 3 });
+            var log = new MatchLog(w, folder, "Ann", "Bob", new DateTime(2026, 1, 2, 3, 4, 5), new("0.1.0", ["Windows ARM64", "Steam Deck"], "LAN"));
+            log.Note(new(NoteKind.Controls, 0, Text: "Mouse and keyboard")); log.Note(new(NoteKind.Controls, 1, Text: "Steam Deck controls"));
+            for (int i = 0; i < 300; i++)
+            {
+                if (i == 225) log.Note(new(NoteKind.Controls, 1, Text: "Mouse and keyboard"));
+                if (i == 100) { log.Note(new(NoteKind.Ping, 0, 40)); log.Note(new(NoteKind.Ping, 0, 60)); log.Note(new(NoteKind.Pause, 1)); log.Note(new(NoteKind.Resume, 0, 12)); log.Note(new(NoteKind.Designer, 0, 7)); }
+                w.Step(); log.Step();
+            }
+            log.Note(new(NoteKind.Stopped, 0, Text: "connection lost")); log.Close();
+            string s = log.Summary();
+            foreach (var part in new[] { "stopped (connection lost)", "multiplayer over LAN", "Bob on Steam Deck", "Controls of Ann: Mouse and keyboard.", "Steam Deck controls 75%, Mouse and keyboard 25%", "0:07 Bob switched to Mouse and keyboard", "Ping 50 ms on average, 60 at worst", "1 times by Bob, 12 s", "Ann opened the designer 1 times for 7 s" })
+                Assert.Contains(part, s);
+            Assert.Equal(s, log.Summary()); // reading it changes nothing
+            var r = MatchLog.Read(Path.Combine(folder, "2026-01-02-030405-3.jsonl"));
+            Assert.Equal(9, r.Notes.Count); Assert.Equal("LAN", r.Info!.Connection);
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+}

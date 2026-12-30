@@ -33,14 +33,17 @@ if (mode == "replay")
     float from = Option("--from", -1), to = Option("--to", from + 60), step = Option("--step", 5);
     if (r.Rules != MatchLog.Rules) Console.WriteLine($"WARNING: recorded with rules {r.Rules}, this build has {MatchLog.Rules}. The match may play out differently.");
     var w = new World(r.Options);
-    var log = new MatchLog(w, null, r.Players[0], r.Players[1]);
+    var log = new MatchLog(w, null, r.Players[0], r.Players[1], info: r.Info);
+    int note = 0;
+    void Notes() { while (note < r.Notes.Count && r.Notes[note].tick <= w.Tick) log.Note(r.Notes[note++].note); }
+    Notes();
     bool Inside() => from >= 0 && w.Seconds >= from && w.Seconds <= to;
     string Name(Entity e) => e.Kind == Kind.Unit || e.Kind == Kind.Turret ? e.Design!.Name : e.Kind.ToString();
     w.Executing += c => { if (Inside()) Console.WriteLine($"{w.Seconds:0.0} {r.Players[c.Team]} {c.Type}{(c.Queue ? "+" : "")} {c.Text} units {c.Units.Length}{(c.Target != 0 && w.Find(c.Target) is { } t ? $" target {Name(t)}" : "")}{(c.X != 0 || c.Y != 0 ? $" at {c.X:0},{c.Y:0}" : "")}{(c.Arg != 0 ? $" arg {c.Arg}" : "")}"); };
     w.Died += e => { if (Inside() && e.Targetable) Console.WriteLine($"{w.Seconds:0.0} died: {(e.Team < 2 ? r.Players[e.Team] : "Rogue")} {Name(e)} at {e.Pos.X:0},{e.Pos.Y:0}"); };
     int bad = MatchLog.Replay(r, w, _ =>
     {
-        log.Step();
+        log.Step(); Notes();
         if (!Inside() || w.Tick % Math.Max(1, (int)(step * World.TicksPerSecond)) != 0) return;
         foreach (var t in w.Teams)
             Console.WriteLine($"{w.Seconds:0} {r.Players[t.Index]} C{t.Carbon} Si{t.Silicon} cap {t.CapUsed}/{t.CapMax}: " + string.Join("; ", w.Entities.Where(e => e.Team == t.Index && e.Kind is Kind.Unit or Kind.Hero && e.Team == t.Index)

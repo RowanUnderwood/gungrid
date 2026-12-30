@@ -114,7 +114,7 @@ public sealed class Team
     public int UnitsBuilt, UnitsLost, ModulesFound, ChestsOpened, Gathered;
     public float DamageDealt;
     /// <summary>How many units containing each module were built.</summary>
-    public readonly SortedDictionary<string, int> Fielded = [];
+    public readonly SortedDictionary<string, int> Fielded = new(StringComparer.Ordinal);
 }
 
 public sealed class Projectile

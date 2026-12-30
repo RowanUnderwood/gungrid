@@ -6,6 +6,16 @@ using System.Text.Json.Serialization;
 
 namespace GunGrid.Sim;
 
+/// <summary>Controls: a player's control scheme is Text from now on. Designer: Value seconds in it, noted on closing. Resume: the pause took Value
+/// seconds. Ping: Value ms. Stall: this side kept the other waiting for Value seconds. Stopped: the match ended without a winner because of Text.</summary>
+public enum NoteKind { Controls, Designer, Pause, Resume, Ping, Stall, Stopped }
+
+/// <summary>Something worth recording that is no part of the simulation, such as a change from mouse to controller.</summary>
+public sealed record MatchNote(NoteKind Kind, int Team, float Value = 0, string? Text = null);
+
+/// <summary>What the log says about the game around the match. Connection is null against the AI.</summary>
+public sealed record MatchInfo(string? Version = null, string[]? Platforms = null, string? Connection = null);
+
 /// <summary>
 /// Records a match in two files. The .md is a short summary to read when looking for balance or gameplay problems. The .jsonl
 /// holds the seed and every command, which is enough to run the whole match again (GunGrid.Headless replay).
@@ -27,7 +37,7 @@ public sealed class MatchLog
     readonly List<(int tick, Side[] sides)> _rows = [];
     readonly List<Fight> _fights = [];
     readonly List<string> _events = [];
-    readonly SortedDictionary<string, int>[] _bought = [new(), new()];
+    readonly SortedDictionary<string, int>[] _bought = [new(StringComparer.Ordinal), new(StringComparer.Ordinal)];
     readonly int[] _spent = new int[2], _sold = new int[2], _commands = new int[2], _tier = [1, 1];
     readonly float[] _idleWorkerSeconds = new float[2];
     readonly bool[] _baseHit = new bool[2];
@@ -35,20 +45,24 @@ public sealed class MatchLog
     readonly string? _stem;
     bool _started, _ended;
 
-    /// <summary>Real time the player spent in the designer and paused. The simulation does not know, so the game reports it.</summary>
-    public double DesignerSeconds, PausedSeconds;
-    public int DesignerOpens;
+    readonly MatchInfo _info;
+    readonly string?[] _scheme = new string?[2];
+    readonly int[] _schemeSince = new int[2], _designerOpens = new int[2], _pauses = new int[2], _stalls = new int[2];
+    readonly SortedDictionary<string, int>[] _schemeTicks = [new(StringComparer.Ordinal), new(StringComparer.Ordinal)];
+    readonly float[] _designerSeconds = new float[2], _stallSeconds = new float[2];
+    float _pausedSeconds, _pingSum, _pingWorst; int _pings;
+    string? _stopped;
     /// <summary>Set when the files could not be written.</summary>
     public string? Failure { get; private set; }
     public string? SummaryPath => _stem == null ? null : _stem + ".md";
 
     /// <param name="folder">Where to write, or null to keep the summary in memory.</param>
-    public MatchLog(World w, string? folder, string player0, string player1, DateTime? when = null)
+    public MatchLog(World w, string? folder, string player0, string player1, DateTime? when = null, MatchInfo? info = null)
     {
-        _w = w; _players = [player0, player1];
+        _w = w; _players = [player0, player1]; _info = info ?? new();
         w.Executing += OnCommand; w.Died += OnDeath;
-        if (folder != null) _stem = Path.Combine(folder, $"{when ?? DateTime.Now:yyyy-MM-dd-HHmmss}-{w.Options.Seed}");
-        Line(new { seed = w.Options.Seed, rules = Rules, players = _players, boost = Boosted ? w.Options.DamageBoost : null });
+        if (folder != null) _stem = Path.Combine(folder, $"{(when ?? DateTime.Now).ToString("yyyy-MM-dd-HHmmss", System.Globalization.CultureInfo.InvariantCulture)}-{w.Options.Seed}");
+        Line(new { seed = w.Options.Seed, rules = Rules, players = _players, boost = Boosted ? w.Options.DamageBoost : null, info });
         Sample();
     }
 
@@ -92,6 +106,34 @@ public sealed class MatchLog
     void Event(string s) => _events.Add($"{Clock(_w.Tick)} {s}");
     static string Clock(int tick) { int s = tick / World.TicksPerSecond; return $"{s / 60}:{s % 60:00}"; }
 
+    /// <summary>Records something the simulation does not know about. In a multiplayer match both sides get the same notes at the same tick.</summary>
+    public void Note(MatchNote n)
+    {
+        if (_ended || n.Team is < 0 or > 1) return;
+        Line(new { t = _w.Tick, n });
+        int k = n.Team;
+        switch (n.Kind)
+        {
+            case NoteKind.Controls when n.Text != null && n.Text != _scheme[k]:
+                CountScheme(k);
+                if (_scheme[k] != null) Event($"{Who(k)} switched to {n.Text}");
+                _scheme[k] = n.Text;
+                break;
+            case NoteKind.Designer: _designerOpens[k]++; _designerSeconds[k] += n.Value; break;
+            case NoteKind.Pause: _pauses[k]++; break;
+            case NoteKind.Resume: _pausedSeconds += n.Value; break;
+            case NoteKind.Ping: _pings++; _pingSum += n.Value; _pingWorst = Math.Max(_pingWorst, n.Value); break;
+            case NoteKind.Stall: _stalls[k]++; _stallSeconds[k] += n.Value; break;
+            case NoteKind.Stopped: _stopped = n.Text; break;
+        }
+    }
+
+    void CountScheme(int k)
+    {
+        if (_scheme[k] is { } s) _schemeTicks[k][s] = _schemeTicks[k].GetValueOrDefault(s) + _w.Tick - _schemeSince[k];
+        _schemeSince[k] = _w.Tick;
+    }
+
     /// <summary>Call after every World.Step.</summary>
     public void Step()
     {
@@ -134,9 +176,9 @@ public sealed class MatchLog
         try
         {
             if (!_started) { Directory.CreateDirectory(Path.GetDirectoryName(_stem)!); _started = true; }
-            File.AppendAllText(_stem + ".jsonl", _pending.ToString());
+            File.AppendAllText(_stem + ".jsonl", _pending.ToString().ReplaceLineEndings("\n")); // the same file on every system
             _pending.Clear();
-            File.WriteAllText(_stem + ".md", Summary());
+            File.WriteAllText(_stem + ".md", Summary().ReplaceLineEndings("\n"));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Failure = e.Message; }
     }
@@ -146,10 +188,19 @@ public sealed class MatchLog
     public string Summary()
     {
         var s = new StringBuilder();
-        string result = _w.Winner switch { 0 or 1 => $"{Who(_w.Winner)} won", 2 => "draw", _ => "unfinished" } + (_w.Surrendered >= 0 ? $", {Who(_w.Surrendered)} surrendered," : "");
+        string result = _w.Winner switch { 0 or 1 => $"{Who(_w.Winner)} won", 2 => "draw", _ => _stopped == null ? "unfinished" : $"stopped ({_stopped})" } + (_w.Surrendered >= 0 ? $", {Who(_w.Surrendered)} surrendered," : "");
         s.AppendLine($"# GunGrid match, seed {_w.Options.Seed}: {result} at {Clock(_w.Tick)}");
         s.AppendLine($"Rules {Rules}. Left number {Who(0)}, right number {Who(1)}. Costs and values are carbon + silicon. Map 72x72, {Who(0)} base (10,60), {Who(1)} base (62,12).");
         if (Boosted) s.AppendLine($"Difficulty: {Who(0)} deals x{_w.Options.DamageBoost[0]:0.##} damage, {Who(1)} x{_w.Options.DamageBoost[1]:0.##}.");
+        if (_info.Version != null) s.AppendLine($"Game {_info.Version}{(_info.Connection == null ? "" : $", multiplayer over {_info.Connection}")}.{(_info.Platforms is not { Length: 2 } on ? "" : $" {Who(0)} on {on[0]}, {Who(1)} on {on[1]}.")}");
+        for (int k = 0; k < 2; k++)
+        {
+            CountScheme(k);
+            if (_scheme[k] == null) continue;
+            float all = Math.Max(1, _schemeTicks[k].Values.Sum());
+            s.AppendLine($"Controls of {Who(k)}: {(_schemeTicks[k].Count(x => x.Value > 0) < 2 ? _scheme[k] : string.Join(", ", _schemeTicks[k].Where(x => x.Value > 0).OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value / all * 100:0}%")))}.");
+        }
+        if (_pings > 0) s.AppendLine($"Ping {_pingSum / _pings:0} ms on average, {_pingWorst:0} at worst. Waits: {(_stalls.Sum() == 0 ? "none" : string.Join(", ", Enumerable.Range(0, 2).Where(k => _stalls[k] > 0).Select(k => $"{_stalls[k]} for {Who(k)}, {_stallSeconds[k]:0.0} s")))}.");
         s.AppendLine();
         s.AppendLine("## Economy and army");
         s.AppendLine("time | income/min | bank C+Si | cap used/max | army value | units | workers (idle) | depots | factory tiers");
@@ -188,7 +239,9 @@ public sealed class MatchLog
             int minutes = Math.Max(1, _w.Tick / 1800);
             s.AppendLine($"Bought for {_spent[t.Index]}: {(_bought[t.Index].Count == 0 ? "nothing" : string.Join(", ", _bought[t.Index].Select(b => (b.Value > 1 ? b.Value + "x " : "") + b.Key)))}. Sold {_sold[t.Index]}. Looted {t.ModulesFound} from {t.ChestsOpened} chests. Hero died {t.HeroDeaths} times. Orders per minute {_commands[t.Index] / minutes}. Idle worker time {_idleWorkerSeconds[t.Index]:0} worker-seconds.");
         }
-        if (DesignerSeconds > 0 || PausedSeconds > 0) { s.AppendLine(); s.AppendLine($"The player opened the designer {DesignerOpens} times for {DesignerSeconds:0} s in all and paused for {PausedSeconds:0} s (real time)."); }
+        var designer = Enumerable.Range(0, 2).Where(k => _designerOpens[k] > 0).Select(k => $"{Who(k)} opened the designer {_designerOpens[k]} times for {_designerSeconds[k]:0} s in all.").ToList();
+        if (_pauses.Sum() > 0) designer.Add($"Paused {string.Join(", ", Enumerable.Range(0, 2).Where(k => _pauses[k] > 0).Select(k => $"{_pauses[k]} times by {Who(k)}"))}, {_pausedSeconds:0} s in all.");
+        if (designer.Count > 0) { s.AppendLine(); s.AppendLine(string.Join(" ", designer) + " (real time)"); }
         return s.ToString();
     }
 
@@ -196,29 +249,32 @@ public sealed class MatchLog
 
     public sealed record Recording(ulong Seed, string Rules, string[] Players, List<(int tick, Command command)> Commands, List<(int tick, string hash)> Marks, float[]? Boost = null)
     {
+        public MatchInfo? Info { get; init; }
+        public List<(int tick, MatchNote note)> Notes { get; init; } = [];
         /// <summary>Settings for a world that repeats this match.</summary>
         public WorldOptions Options => new() { Seed = Seed, DamageBoost = Boost ?? [1, 1] };
     }
 
-    sealed class Row { public ulong? Seed { get; init; } public string? Rules { get; init; } public string[]? Players { get; init; } public float[]? Boost { get; init; } public int T { get; init; } public Command? C { get; init; } public string? Hash { get; init; } }
+    sealed class Row { public ulong? Seed { get; init; } public string? Rules { get; init; } public string[]? Players { get; init; } public float[]? Boost { get; init; } public int T { get; init; } public Command? C { get; init; } public MatchNote? N { get; init; } public MatchInfo? Info { get; init; } public string? Hash { get; init; } }
 
     /// <summary>Reads a .jsonl file. A line cut short by a crash ends the recording there.</summary>
     public static Recording Read(string path)
     {
         ulong seed = 0; string rules = "unknown"; string[] players = ["side 0", "side 1"];
-        var commands = new List<(int, Command)>(); var marks = new List<(int, string)>();
+        var commands = new List<(int, Command)>(); var marks = new List<(int, string)>(); var notes = new List<(int, MatchNote)>(); MatchInfo? info = null;
         bool head = false; float[]? boost = null;
         foreach (var line in File.ReadLines(path))
         {
             Row? r;
             try { r = JsonSerializer.Deserialize<Row>(line, Json); } catch (JsonException) { break; }
             if (r == null) continue;
-            if (r.Players != null) { seed = r.Seed ?? 0; rules = r.Rules ?? rules; players = r.Players; boost = r.Boost is { Length: 2 } ? r.Boost : null; head = true; }
+            if (r.Players != null) { seed = r.Seed ?? 0; rules = r.Rules ?? rules; players = r.Players; boost = r.Boost is { Length: 2 } ? r.Boost : null; info = r.Info; head = true; }
             else if (r.C != null) commands.Add((r.T, r.C));
+            else if (r.N != null) notes.Add((r.T, r.N));
             else if (r.Hash != null) marks.Add((r.T, r.Hash));
         }
         if (!head) throw new InvalidDataException("Not a GunGrid match log");
-        return new(seed, rules, players, commands, marks, boost);
+        return new(seed, rules, players, commands, marks, boost) { Info = info, Notes = notes };
     }
 
     /// <summary>Runs a recording again. Each step is reported; returns the tick of the first mismatch, or -1 when every mark agrees.</summary>
