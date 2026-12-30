@@ -11,3 +11,4 @@ How to install, how to play together and how to send match logs: see the [README
 New in this version:
 - Multiplayer for two over a local network or the internet, on any mix of these systems, with mouse and keyboard or controller.
 - Match logs name the controls, system and connection of both players.
+- Optional: *Settings > Play data* can send your match logs to the developer. Off unless you turn it on.
