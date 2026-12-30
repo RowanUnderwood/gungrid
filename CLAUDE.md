@@ -9,4 +9,4 @@ RTS prototype: players design units on a grid from looted modules. Design brief:
 - The sim must stay deterministic: seeded RNG streams, fixed 30 Hz tick, no wall clock, no iteration over unordered collections. Multiplayer depends on identical results on every platform: use `SimMath`, never `MathF.Sin` and the like.
 - MIT license. Do not copy code from GPL projects.
 - Do not depend on files in other projects on H:. Copy what is needed.
-- Before adding ground art or changing terrain dither, fog or camera scrolling, read `docs/ART.md` (Steam Deck LCD flicker).
+- Before adding ground art or changing terrain dither, fog or camera scrolling, read `docs/ART.md` (LCD flicker on Steam Deck and laptops).
