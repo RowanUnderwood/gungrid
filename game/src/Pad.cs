@@ -38,6 +38,8 @@ public sealed class Pad
     public bool Rumble = true, SlowWheel = true;
     public Family Look => Style > 0 ? (Family)(Style - 1) : _found;
     public string Name(Btn b) => Glyphs.Name(Look, b);
+    /// <summary>For the match log: what the player really uses, not which pictures they chose.</summary>
+    public string Scheme => !Active ? "Mouse and keyboard" : _found switch { Family.PS5 => "PS5 controller", Family.Deck => "Steam Deck controls", _ => "Xbox controller" };
 
     public Pad(Main main)
     {
@@ -117,7 +119,7 @@ public sealed class Pad
         LetGo(); _device = -1; Drives = false;
         if (!Active) return;
         Active = false;
-        if (m.Playing && m.W.Winner < 0) { m.Paused = true; m.Hud.Say("Controller disconnected"); }
+        if (m.Playing && !m.Over) { m.Paused = true; m.PauseMatch(true); m.Hud.Say("Controller disconnected"); }
     }
 
     /// <summary>Forgets everything that is held down.</summary>
@@ -229,11 +231,11 @@ public sealed class Pad
                 break;
             case JoyButton.RightStick: if (m.InWorld) m.Centre(m.Selected); break;
             case JoyButton.Start:
-                if (!m.Playing || m.W.Winner >= 0) { if (m.Playing && m.Plans.IsOpen) m.Plans.Close(); break; }
+                if (!m.Playing || m.Over) { if (m.Playing && m.Plans.IsOpen) m.Plans.Close(); break; }
                 if (design) m.Designer.Close(); else m.Paused = !m.Paused;
                 break;
             case JoyButton.Back:
-                if (!m.Playing || m.W.Winner >= 0 || m.Paused && !m.W.Options.Arena) break;
+                if (!m.Playing || m.Over || m.Paused && !m.W.Options.Arena) break;
                 if (design) m.Designer.Close();
                 else if (_lt) m.ToggleShop();
                 else m.Designer.Open();
@@ -319,7 +321,7 @@ public sealed class Pad
         else if (Wheel.IsOpen) return;
         else if (m.Designer.IsOpen) { h.AddRange([(Btn.A, m.Designer.Holding ? "Place" : "Pick up"), (Btn.X, "Remove"), (Btn.LB, ""), (Btn.RB, "Turn"), (Btn.Y, "Save"), (Btn.RT, "Tools"), (Btn.B, m.Designer.Holding ? "Drop" : "Close")]); low = true; }
         else if (m.Plans.IsOpen) { h.AddRange([(Btn.LB, ""), (Btn.RB, "Side"), (Btn.A, "Select"), (Btn.B, "Back")]); low = true; }
-        else if (m.Paused || m.W.Winner >= 0) { h.AddRange([(Btn.Pad, "Move"), (Btn.A, "Select")]); if (m.W.Winner < 0) h.Add((Btn.B, "Resume")); }
+        else if (m.Paused || m.Over) { h.AddRange([(Btn.Pad, "Move"), (Btn.A, "Select")]); if (!m.Over) h.Add((Btn.B, m.Online ? "Close" : "Resume")); }
         else if (m.ShopOpen) h.AddRange([(Btn.Pad, "Move"), (Btn.A, "Buy or sell"), (Btn.B, "Close")]);
         else if (m.Cursor != Main.Mode.None) h.AddRange([(Btn.A, m.Cursor is Main.Mode.Place or Main.Mode.Spawn ? "Place" : "Go"), (Btn.LT, "Several"), (Btn.B, "Cancel")]);
         else if (_lt) h.AddRange([(Btn.A, "Add"), (Btn.X, "Queue"), (Btn.RT, "Groups"), (Btn.RS, "Zoom"), (Btn.View, "Shop")]);

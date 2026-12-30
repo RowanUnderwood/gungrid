@@ -117,7 +117,7 @@ public sealed class DesignerPanel(Main m)
             _editing > 0 ? new("SCRAP", "Dismantle this design. Its modules return at once; units already built stay.", () => { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Discard(); Load(0); }, Colour: Pal.LRed) : null,
             new("CLEAR", "Take every part off the grid", () => { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; _heldFrom = null; }, _draft.Count > 0),
             _editing != 0 ? new("REVERT", "Drop the unsaved changes and go back to the saved version", () => { int id = _editing; Discard(); Load(id); }, Dirty) : null,
-            new("SLOW-MO", "The match runs at a quarter of its speed while you design", m.ToggleSlowMo, On: m.SlowMo),
+            m.Online ? null : new("SLOW-MO", "The match runs at a quarter of its speed while you design", m.ToggleSlowMo, On: m.SlowMo),
             Grid(4), null, Grid(6), null, Grid(8), null, null, null,
         };
         return [.. tools, .. m.My.Designs.Values.Take(8).Select(d => new Wheel.Slice(d.Name, "Change this design", () => Load0(d.Id), On: _editing == d.Id))];
@@ -243,7 +243,7 @@ public sealed class DesignerPanel(Main m)
         if (ui.Button(new(x, by + 17, 62, 15), "CLEAR", _draft.Count > 0)) { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; _heldFrom = null; }
         if (_editing > 0 && ui.Button(new(x + 64, by + 17, 62, 15), "SCRAP", tip: "Dismantle this design. Its modules return at once; units already built stay.", colour: Pal.LRed)) { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Discard(); Load(0); return; }
         if (_editing != 0 && ui.Button(new(x, by + 34, 62, 15), "REVERT", Dirty, tip: "Drop the unsaved changes and go back to the saved version")) { int id = _editing; Discard(); Load(id); return; }
-        ui.Text(x, by + 54, ui.Plain(m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)"), m.SlowMo ? Pal.LGreen : Pal.Dark);
+        ui.Text(x, by + 54, m.Online ? "No slow-mo online" : ui.Plain(m.SlowMo ? "Slow-mo ON (T)" : "Slow-mo OFF (T)"), m.SlowMo && !m.Online ? Pal.LGreen : Pal.Dark);
         ui.Text(x, by + 64, m.Pad.Active ? $"{m.Pad.Name(Btn.LB)}/{m.Pad.Name(Btn.RB)}: rotate" : "R/wheel: rotate", Pal.Dark);
     }
 

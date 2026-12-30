@@ -203,7 +203,7 @@ public sealed class Session : IDisposable
     void Gone(string why)
     {
         _link?.Drop(); _link = null;
-        if (Phase == Phase.Playing) { Noted?.Invoke(new(NoteKind.Stopped, 1 - Team, Text: why.ToLowerInvariant())); Stopped = why; }
+        if (Phase == Phase.Playing) { Noted?.Invoke(new(NoteKind.Stopped, 1 - Team, Text: why == "Connection lost" ? "connection lost" : why)); Stopped = why; }
         if (IsHost) { Phase = Phase.Waiting; Reason = why; Other = null; Ready = OtherReady = false; PausedBy = -1; _waiting = 0; }
         else Shut(why);
     }

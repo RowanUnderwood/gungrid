@@ -32,6 +32,9 @@ public sealed partial class Ui : Control
     public Func<string, string>? Reword;
     public string Plain(string s) => Reword?.Invoke(s) ?? s;
     List<Rect2> _spots = [], _spotsNext = [];
+    readonly List<(string label, Rect2 r)> _labels = [];
+    /// <summary>For tests: the middle of the button with this label.</summary>
+    public Vector2? Find(string label) => _labels.Where(b => b.label == label).Select(b => (Vector2?)b.r.GetCenter()).LastOrDefault();
     /// <summary>The pointer was on a button in the last frame.</summary>
     public bool OverButton => _spots.Any(Over);
 
@@ -68,7 +71,7 @@ public sealed partial class Ui : Control
     public override void _Draw()
     {
         _hoverNext = false;
-        _tip.Clear(); _spotsNext.Clear();
+        _tip.Clear(); _spotsNext.Clear(); _labels.Clear();
         Paint?.Invoke(this);
         (_spots, _spotsNext) = (_spotsNext, _spots);
         foreach (var (p, t) in _tip) DrawTip(p, t);
@@ -157,7 +160,7 @@ public sealed partial class Ui : Control
     {
         bool over = Over(r);
         if (over) _hoverNext = true;
-        Spot(r);
+        Spot(r); _labels.Add((label, r));
         var c = !enabled ? Pal.Dark : colour ?? Pal.White;
         Fill(r, on ? Pal.Blue : over && enabled ? Pal.Dark : Pal.Black);
         Box(r, on ? Pal.LCyan : over && enabled ? Pal.White : Pal.Dark);

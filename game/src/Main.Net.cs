@@ -1,0 +1,194 @@
+using System.Runtime.InteropServices;
+using Godot;
+using GunGrid.Net;
+using GunGrid.Sim;
+using NVec = System.Numerics.Vector2;
+
+namespace GunGrid.Game;
+
+/// <summary>Matches against another player, and what the log needs to know about this one.</summary>
+public sealed partial class Main
+{
+    public NetMenu Net = null!;
+    bool _online; string? _cut;
+    /// <summary>The match is against another player.</summary>
+    public bool Online => _online;
+    /// <summary>The match has ended, by a win or because the connection did.</summary>
+    public bool Over => W.Winner >= 0 || _cut != null;
+
+    public static string Version => ProjectSettings.GetSetting("application/config/version").AsString();
+    public static string Platform => OnSteamDeck() ? "Steam Deck" : (OperatingSystem.IsWindows() ? "Windows " : OperatingSystem.IsLinux() ? "Linux " : "Other ") + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+
+    /// <summary>As many ticks as the time asks for and the other side allows.</summary>
+    void RunOnline(float dt)
+    {
+        var s = Net.Session;
+        if (_cut == null && W.Winner < 0 && (s == null || s.Stopped != null || s.Phase == Phase.Closed)) Cut(s?.Stopped ?? s?.Reason ?? "Connection lost");
+        if (s == null || Over) return;
+        _acc += dt * s.Pace;
+        for (int n = 0; _acc >= World.Dt && n < 8; n++)
+        {
+            if (!s.BeginTick(W)) break;
+            _acc -= World.Dt;
+            Advance();
+        }
+        _acc = Math.Min(_acc, World.Dt); // nothing to catch up on after a wait
+    }
+
+    void Cut(string why)
+    {
+        _cut = why;
+        Pad.Wheel.Close(); Designer.Close(); Plans.Close(); ShopOpen = Paused = false; Cursor = Mode.None;
+        _log?.Close(); // the reason came as a note
+        Sfx.Play("error");
+    }
+
+    /// <summary>Called by the session: the same notes at the same tick on both sides.</summary>
+    public void Noted(MatchNote n)
+    {
+        _log?.Note(n);
+        if (n.Kind == NoteKind.Pause) Hud.Say($"{Net.Names[n.Team]} paused the match");
+        if (n.Kind == NoteKind.Resume) Hud.Say($"{Net.Names[n.Team]} resumed the match");
+    }
+
+    public void PauseMatch(bool? on = null) { if (_online && !Over && Net.Session is { } s) s.Pause(on ?? s.PausedBy < 0); }
+
+    public void ToLobby() { CloseMatch(); Net.ShowSession(); }
+
+    void NetState(Ui ui)
+    {
+        if (Net.Session is not { } s) return;
+        string? text = s.PausedBy >= 0 ? $"PAUSED BY {(s.PausedBy == Me ? "YOU" : Net.Names[s.PausedBy].ToUpperInvariant())}"
+            : s.Silence > Session.WarnAfter ? $"No answer from {Net.Names[1 - Me]}. Giving up in {Math.Max(0, Session.LostAfter - s.Silence):0} s" : s.Waits ? $"Waiting for {Net.Names[1 - Me]}" : null;
+        int ms = (int)(s.Ping * 1000);
+        ui.Text(ui.Size.X - 60, 16, $"{ms,4} ms", ms > 200 ? Pal.LRed : ms > 100 ? Pal.Yellow : Pal.Dark);
+        if (text == null) return;
+        float w = Math.Max(text.Length * 6 + 16, 120), x = ui.Size.X / 2 - w / 2; bool held = s.PausedBy >= 0 && !Paused && !Designer.IsOpen;
+        ui.Panel(new(x, 16, w, held ? 36 : 16), Pal.Yellow); ui.Text(ui.Size.X / 2 - text.Length * 3, 20, text, Pal.Yellow);
+        if (held && ui.Button(new(ui.Size.X / 2 - 40, 32, 80, 16), "GO ON", tip: "Either player can resume (P)")) PauseMatch(false);
+    }
+
+    // ---------------------------------------------------------------- for the log
+
+    void Note(NoteKind kind, double value = 0, string? text = null)
+    {
+        if (_online) Net.Session?.Note(kind, (float)value, text);
+        else _log?.Note(new(kind, 0, (float)value, text));
+    }
+
+    /// <summary>Notices changes of the control scheme, and time spent in the designer and, against the AI, paused.</summary>
+    void TakeNotes(float dt)
+    {
+        if (Over) return;
+        if (Pad.Scheme != _scheme) Note(NoteKind.Controls, text: _scheme = Pad.Scheme);
+        if (Designer.IsOpen) _designing += dt; else if (_designing > 0) { Note(NoteKind.Designer, _designing); _designing = 0; }
+        if (_online) return;
+        if (Paused && !Designer.IsOpen) { if (_pausing == 0) Note(NoteKind.Pause); _pausing += dt; }
+        else if (_pausing > 0) { Note(NoteKind.Resume, _pausing); _pausing = 0; }
+    }
+
+    void EndLog()
+    {
+        if (_log == null) return;
+        if (!_online)
+        {
+            if (_designing > 0) Note(NoteKind.Designer, _designing);
+            if (_pausing > 0) Note(NoteKind.Resume, _pausing);
+        }
+        _designing = _pausing = 0;
+        _log.Close(); _log = null;
+    }
+
+    // ---------------------------------------------------------------- test: two copies of the game, --role=host and --role=guest
+
+    IEnumerator<int> NetTest()
+    {
+        bool host = _args["role"] == "host"; int bad = 0;
+        void Check(string what, bool ok) { GD.Print($"{(ok ? "ok  " : "FAIL")} {_args["role"]}: {what}"); if (!ok) bad++; }
+        IEnumerable<int> Tap(JoyButton b) { Joy(b, true); yield return 0; Joy(b, false); yield return 0; }
+        IEnumerable<int> Until(Func<bool> done, double seconds = 20) { ulong end = Time.GetTicksMsec() + (ulong)(seconds * 1000); while (!done() && Time.GetTicksMsec() < end) yield return 0; }
+        // With the controller's own events: point at a button by its label and press A.
+        IEnumerable<int> Push(string label)
+        {
+            foreach (var _ in Until(() => Ui.Find(label) != null, 5)) yield return 0;
+            if (Ui.Find(label) is not { } at) { Check("there is a button " + label, false); yield break; }
+            Pad.MoveTo(at); yield return 0;
+            foreach (var _ in Tap(JoyButton.A)) yield return 0;
+        }
+        void Snap(string name) { if (_args.TryGetValue("shots", out var dir)) GetViewport().GetTexture().GetImage().SavePng(Path.Combine(dir, $"net-{_args["role"]}-{name}.png")); }
+
+        Net.Port = int.Parse(_args["port"]); Net.Name = host ? "Ann" : "Bob";
+        if (!host) { Pad.Feed(new InputEventJoypadButton { Device = Pad.TestDevice, ButtonIndex = JoyButton.DpadUp, Pressed = true }); Pad.Feed(new InputEventJoypadButton { Device = Pad.TestDevice, ButtonIndex = JoyButton.DpadUp }); }
+        yield return 0; Snap("menu");
+        foreach (var _ in Push("MULTIPLAYER")) yield return 0;
+        yield return 0; Snap("choose");
+        if (host)
+        {
+            foreach (var _ in Push("HOST A GAME")) yield return 0;
+            yield return 0; Check("waits for a player", Net.Session?.Phase == Phase.Waiting); Snap("waiting");
+        }
+        else
+        {
+            foreach (var _ in Push("JOIN A GAME")) yield return 0;
+            Net.Address = "";
+            foreach (char c in $"127.0.0.1:{_args["port"]}") foreach (var _ in Push(c.ToString())) yield return 0;
+            Check("the controller types an address", Net.Address == $"127.0.0.1:{_args["port"]}"); Snap("join");
+            foreach (var _ in Push("JOIN")) yield return 0;
+        }
+        foreach (var _ in Until(() => Net.Session?.Phase == Phase.Lobby)) yield return 0;
+        Check("both are in the lobby", Net.Session?.Other?.Name == (host ? "Bob" : "Ann")); yield return 0; Snap("lobby");
+        foreach (var _ in Push("READY")) yield return 0;
+        foreach (var _ in Until(() => Playing && W.Tick > 60)) yield return 0;
+        Check("the match runs", Playing && Online && Me == (host ? 0 : 1));
+        if (!Playing) { Finish(); yield break; }
+        var me = W.Entities.First(e => e.Id == My.BaseId);
+        Check("own base is in view and cyan", new Rect2(Vector2.Zero, Ui.Size).HasPoint(View!.ScreenOf(me)) && Pal.Team(Me) == Pal.LCyan && Pal.Team(1 - Me) == Pal.LRed); Snap("match");
+
+        // Orders through the interface, then the AI plays on for both.
+        int workers() => W.Entities.Count(e => e.Kind == Kind.Worker && e.Team == Me);
+        int before = workers();
+        Send(new() { Type = CommandType.TrainWorker });
+        // Both sides' workers, or a pause by the host would come before the guest's is ready.
+        foreach (var _ in Until(() => W.Entities.Count(e => e.Kind == Kind.Worker) >= 12)) yield return 0;
+        Check("an order is carried out", workers() > before);
+        if (host)
+        {
+            Press(Key.P); foreach (var _ in Until(() => Net.Session!.PausedBy == 0)) yield return 0;
+            int at = W.Tick; for (int i = 0; i < 12; i++) yield return 0;
+            Check("P pauses", W.Tick == at && Net.Session!.PausedBy == 0); Snap("paused");
+            foreach (var _ in Until(() => Net.Session!.PausedBy < 0)) yield return 0;
+            Check("the guest resumes", Net.Session!.PausedBy < 0);
+        }
+        else
+        {
+            foreach (var _ in Until(() => Net.Session!.PausedBy == 0)) yield return 0;
+            for (int i = 0; i < 30; i++) yield return 0;
+            Snap("paused");
+            foreach (var _ in Push("GO ON")) yield return 0;
+            foreach (var _ in Until(() => Net.Session!.PausedBy < 0)) yield return 0;
+            Check("GO ON resumes", Net.Session!.PausedBy < 0);
+            foreach (var _ in Tap(JoyButton.Start)) yield return 0;
+            int at = W.Tick; for (int i = 0; i < 12; i++) yield return 0;
+            Check("the menu does not stop the match", Paused && W.Tick > at); Snap("ingame");
+            foreach (var _ in Tap(JoyButton.B)) yield return 0;
+            Check("B closes it", !Paused);
+            Press(Key.F2); yield return 0; // back to the keyboard, which the log must show
+        }
+        var bot = new Bot(W, Me, W.Options.Seed) { Divert = c => Net.Session?.Submit(c) }; int seen = W.Tick;
+        float until = W.Seconds + float.Parse(_args.GetValueOrDefault("seconds", "30")) + (host ? 3 : 0); // the host ends it, after the guest has looked
+        foreach (var _ in Until(() => { if (W.Tick != seen) { seen = W.Tick; bot.Step(); } return W.Seconds > until || Over; }, 3600)) yield return 0;
+        Check("still in step after a while", !Over); Snap("later");
+        if (host) Send(new() { Type = CommandType.Surrender });
+        foreach (var _ in Until(() => Over)) yield return 0;
+        yield return 0; Check("surrender ends it for both", W.Winner == 1 && _cut == null); Snap("end");
+        GD.Print($"result {_args["role"]} tick {W.Tick} hash {W.Hash():x16} log {_log?.SummaryPath}");
+        foreach (var _ in Push("AGAIN")) yield return 0;
+        foreach (var _ in Push("READY")) yield return 0;
+        foreach (var _ in Until(() => Playing && W.Tick > 60 && W.Winner < 0)) yield return 0;
+        Check("another match starts", Playing && W.Winner < 0);
+        if (!host) { Paused = true; yield return 0; foreach (var _ in Push("LEAVE")) yield return 0; Check("leaving goes to the menu", !Playing); }
+        else { foreach (var _ in Until(() => Over)) yield return 0; Check("the host hears of it", _cut == "Bob left"); yield return 0; Snap("cut"); foreach (var _ in Push("AGAIN")) yield return 0; yield return 0; Check("and waits for the next player", !Playing && Net.Session?.Phase == Phase.Waiting); }
+        Finish();
+        void Finish() { GD.Print(bad == 0 ? $"NET TEST PASSED ({_args["role"]})" : $"NET TEST FAILED ({_args["role"]}): {bad}"); Net.Leave(); EndLog(); GetTree().Quit(); }
+    }
+}

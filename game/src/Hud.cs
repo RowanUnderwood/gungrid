@@ -57,7 +57,7 @@ public sealed class Hud(Main m)
             match ? new("BASE", "Select the main base and go there", () => Go(mine.Where(e => e.Kind == Kind.Base))) : null,
             match ? new($"FACTORIES {plants.Count}", "Select every factory. Orders go to the one that finishes first.", () => Go(plants), plants.Count > 0) : null,
             new($"ARMY {army.Count}", "Select every fighter and go there", () => Go(army), army.Count > 0),
-            new("PAUSE", "Pause and help", () => m.Paused = true),
+            m.Online ? new("MENU", "Help, pause, surrender", () => m.Paused = true) : new("PAUSE", "Pause and help", () => m.Paused = true),
         ];
     }
 
@@ -112,7 +112,7 @@ public sealed class Hud(Main m)
         else ui.Text(5, 3, "DESIGN ARENA", Pal.Yellow);
         float x = _size.X - 4;
         bool B(string label, string tip, bool on = false) { float w = label.Length * 6 + 7; x -= w; return ui.Button(new(x, 1, w - 1, 11), label, on: on, tip: tip); }
-        if (B("MENU", "Pause and help (Esc)")) m.Paused = !m.Paused;
+        if (B("MENU", m.Online ? "Help, pause, surrender (Esc). The match goes on." : "Pause and help (Esc)")) m.Paused = !m.Paused;
         if (!m.W.Options.Arena && B("SHOP", "Buy and sell modules (B)", m.ShopOpen)) m.ShopOpen = !m.ShopOpen;
         if (B("DESIGN", "Design units on the grid (G)", m.Designer.IsOpen)) { if (m.Designer.IsOpen) m.Designer.Close(); else m.Designer.Open(); }
         ui.Text(x - 38, 3, $"{(int)m.W.Seconds / 60}:{(int)m.W.Seconds % 60:00}", Pal.Grey);

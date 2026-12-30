@@ -11,9 +11,11 @@ public static class Pal
         Brown = C(0xAA5500), Grey = C(0xAAAAAA), Dark = C(0x555555), LBlue = C(0x5555FF), LGreen = C(0x55FF55), LCyan = C(0x55FFFF), LRed = C(0xFF5555),
         LMagenta = C(0xFF55FF), Yellow = C(0xFFFF55), White = C(0xFFFFFF);
 
-    /// <summary>Player cyan, opponent red, Rogues magenta.</summary>
-    public static Color Team(int t) => t switch { 0 => LCyan, 1 => LRed, _ => LMagenta };
-    public static Color TeamDark(int t) => t switch { 0 => Cyan, 1 => Red, _ => Magenta };
+    /// <summary>The side this player has.</summary>
+    public static int Mine;
+    /// <summary>You are always cyan and the opponent red, whichever side you have. Rogues are magenta.</summary>
+    public static Color Team(int t) => t > 1 ? LMagenta : t == Mine ? LCyan : LRed;
+    public static Color TeamDark(int t) => t > 1 ? Magenta : t == Mine ? Cyan : Red;
 
     public static Color Shot(DamageType d) => d switch
     {

@@ -192,7 +192,7 @@ public sealed class MatchLog
         s.AppendLine($"# GunGrid match, seed {_w.Options.Seed}: {result} at {Clock(_w.Tick)}");
         s.AppendLine($"Rules {Rules}. Left number {Who(0)}, right number {Who(1)}. Costs and values are carbon + silicon. Map 72x72, {Who(0)} base (10,60), {Who(1)} base (62,12).");
         if (Boosted) s.AppendLine($"Difficulty: {Who(0)} deals x{_w.Options.DamageBoost[0]:0.##} damage, {Who(1)} x{_w.Options.DamageBoost[1]:0.##}.");
-        if (_info.Version != null) s.AppendLine($"Game {_info.Version}{(_info.Connection == null ? "" : $", multiplayer over {_info.Connection}")}.{(_info.Platforms is not { Length: 2 } on ? "" : $" {Who(0)} on {on[0]}, {Who(1)} on {on[1]}.")}");
+        if (_info.Version != null) s.AppendLine($"Game {_info.Version}{(_info.Connection == null ? "" : $", multiplayer over {_info.Connection}")}.{(_info.Platforms is not { Length: 2 } on ? _info.Platforms is [var one] ? $" {Who(0)} on {one}." : "" : $" {Who(0)} on {on[0]}, {Who(1)} on {on[1]}.")}");
         for (int k = 0; k < 2; k++)
         {
             CountScheme(k);
