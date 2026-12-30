@@ -156,7 +156,7 @@ The core mechanic is designing custom units and structures on a 2D grid using co
 
 ### Visual Aesthetic & Readability Strategy
 
-* **Style:** Detailed hand-drawn (or AI-drawn) sprites dithered down into a limited Tandy 1000-style 16-color palette.
+* **Style:** Detailed hand-drawn (or AI-drawn) sprites reduced to a limited Tandy 1000-style 16-color palette. Dither units, structures, and portraits; ground tiles follow the stricter rule below.
 * **Inspirations:** *StarCraft*, *Diablo II*, *Vampire Survivors*, and *Mothergunship: Forge*.
 * **Maps & Terrain:** Tile-based scrolling backgrounds (*StarCraft* / *Diablo II*). Levels will be partially hand-tuned (by you) and partially procedural (*Diablo II*-style large tile groups that fit together in different ways). Include *StarCraft*-style terrain features: water, elevation levels, ramps for high-ground advantage, and choke points.
 * **Resolution & Scaling:**
@@ -164,14 +164,15 @@ The core mechanic is designing custom units and structures on a 2D grid using co
   * **Fallback (720p):** If 360p feels too chunky during testing, fall back to a \~720p pixel grid using a **sharp-bilinear (pixel-art anti-aliasing) shader** to avoid shimmering at 1080p.
 * **Readability Rules (16-Color Palette):**
   * **Split Palette by Layer:** Reserve 6–8 muted, darker colors of the 16-color palette strictly for terrain and map tiles. Reserve the brightest, highest-saturation colors exclusively for units, selection circles, and projectiles so the action pops immediately against the background.
-  * **No Dithering on Fast-Moving Particles:** Apply dithering to static terrain, structures, and larger unit chassis, but render fast-moving projectiles, muzzle flashes, and chain-lightning arcs as crisp, flat-shaded pixels (allowing a slight additive brightness/glow cheat if needed) so they do not shimmer or break apart at subpixel velocities.
+  * **No Fine Dither on the Ground:** Large areas of 1-pixel, high-contrast dither flicker on the Steam Deck's LCD while the camera scrolls. Build ground tiles from solid patches and clusters of 2 or more pixels, or dither only between colors close in brightness. Show explored fog by swapping each color for a darker palette color, not by blacking out pixels in a dither. Test by scrolling on the Deck's own screen. Findings and measurements: `docs/ART.md`.
+  * **No Dithering on Fast-Moving Particles:** Apply dithering to structures and larger unit chassis, but render fast-moving projectiles, muzzle flashes, and chain-lightning arcs as crisp, flat-shaded pixels (allowing a slight additive brightness/glow cheat if needed) so they do not shimmer or break apart at subpixel velocities.
   * If readability is still a challenge under heavy particle loads, we can expand to a higher VGA-like palette.
 * **Movement Physics:** Units should use subpixel velocities (like an NES game) so motion feels driven by physics and momentum rather than purely by animation.
 
 ### Asset Generation Pipeline & Local References
 
-* **ComfyUI + Python Post-Processing:** Build a repeatable batch pipeline using ComfyUI (installed or referenced in a `.gitignore`d directory) and a Python post-processing script (Pillow/OpenCV) for background removal, downscaling, and ordered/error-diffusion dithering down to the target palette. Use **LibreSprite** or **Aseprite** for quick manual touch-ups if needed.
-* **Krea2 Workflow (No Pixel-Art LoRA Initially):** Check the local project folder `H:\Qwen video harness` for examples on how to launch ComfyUI on the local dev machine and interact with **Krea2**. Start from regular Krea AI generations **without** a pixel-art LoRA at first, then dither down to the Tandy 1000 palette (this has produced great results on prior projects).
+* **ComfyUI + Python Post-Processing:** Build a repeatable batch pipeline using ComfyUI (installed or referenced in a `.gitignore`d directory) and a Python post-processing script (Pillow/OpenCV) for background removal, downscaling, and ordered/error-diffusion dithering down to the target palette. Give ground tiles their own preset that maps to the nearest palette color without fine dither. Use **LibreSprite** or **Aseprite** for quick manual touch-ups if needed.
+* **Krea2 Workflow (No Pixel-Art LoRA Initially):** Check the local project folder `H:\Qwen video harness` for examples on how to launch ComfyUI on the local dev machine and interact with **Krea2**. Start from regular Krea AI generations **without** a pixel-art LoRA at first, then dither down to the Tandy 1000 palette, except ground tiles, which use the preset above (this has produced great results on prior projects).
 * **Animated Character Portraits:** Use the video generation pipeline available in `H:\Qwen video harness` to create *StarCraft*-style animated character portraits, applying the same per-frame dithering to match the game's aesthetic.
 * **Local Dithering References:**
   * Application: `H:\Dos Projects\DOS 286 generative AI applications` (DESKMIND)

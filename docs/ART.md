@@ -25,8 +25,8 @@ Fixing the dither to the screen is the fallback. Its cost is that the ground app
 
 ## When adding ground art
 
-- **No large areas of 1-pixel checkerboard or other fine, high-contrast dither.** The design brief (section 7) plans to dither art down to
-  16 colours; for ground tiles, use solid patches, clusters of 2 or more pixels, or dither only between colours close in brightness.
+- **No large areas of 1-pixel checkerboard or other fine, high-contrast dither.** The design brief (section 7) has the same
+  rule. For ground tiles, use solid patches, clusters of 2 or more pixels, or dither only between colours close in brightness.
 - **Change how explored fog is drawn.** `terrain.gdshader` blacks out about half the pixels in a dither. Dark ground mostly hides it
   today, but over brighter art it would probably flicker. Swap each colour for a darker palette colour instead.
 - **Test by scrolling on the Deck's own screen,** slowly and at full speed. Screenshots and recordings do not show this flicker.
