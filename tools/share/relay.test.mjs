@@ -28,7 +28,7 @@ const good = (seed = 1) => ({ format: 'gungrid-log-1', name: `2026-12-30-101112-
 assert.equal(send(good()), 'ok');
 assert.equal(mails[0].to, 'owner@example.com');
 assert.equal(mails[0].subject, 'GunGrid match, seed 1: Ann won');
-assert.deepEqual(mails[0].attachments.map(a => a.name), ['2026-12-30-101112-1.jsonl.gz', '2026-12-30-101112-1.md']);
+assert.equal(mails[0].attachments.map(a => a.name).join(), ['2026-12-30-101112-1.jsonl.gz', '2026-12-30-101112-1.md'].join());
 assert.equal(send(good()), 'ok'); assert.equal(mails.length, 1); // the other player's copy
 for (const bad of ['', 'x', '{}', 'null', { ...good(2), name: '../x' }, { ...good(2), summary: 'Buy now' }, { ...good(2), log: gzipSync('spam').toString('base64') }, { ...good(2), log: 'AAAA' }, 'y'.repeat(2000001)])
   assert.match(send(bad), /^(refused|error)/);
