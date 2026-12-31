@@ -17,8 +17,8 @@ public enum UpdateState { Idle, Checking, Current, Available, Downloading, Unpac
 /// </summary>
 /// <param name="folder">Where the game is.</param>
 /// <param name="program">File name of the game in it.</param>
-/// <param name="feed">List of releases as GitHub gives it. Another one is for tests only.</param>
-public sealed class Updater(string folder, string program, string version, string? feed = null) : IDisposable
+/// <param name="feed">List of releases as GitHub gives it. Another one is for tests only, as is another target.</param>
+public sealed class Updater(string folder, string program, string version, string? feed = null, string? target = null) : IDisposable
 {
     public const string Page = "https://github.com/RowanUnderwood/gungrid/releases";
     const string Feed = "https://api.github.com/repos/RowanUnderwood/gungrid/releases?per_page=15";
@@ -61,14 +61,14 @@ public sealed class Updater(string folder, string program, string version, strin
     public Task Check() => Run(UpdateState.Checking, async stop =>
     {
         _found = null;
-        if (Target is not { } target) throw new Trouble("There is no download for this kind of computer.");
+        if ((target ?? Target) is not { } wanted) throw new Trouble("There is no download for this kind of computer.");
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(stop); patience.CancelAfter(Patience);
         using var reply = await _http.GetAsync(feed ?? Feed, patience.Token).ConfigureAwait(false);
         if (reply.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests) throw new Trouble("GitHub wants a pause. Try again in an hour.");
         reply.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(patience.Token).ConfigureAwait(false));
         // GitHub's own "latest" leaves out pre-releases, and so far all are.
-        var best = json.RootElement.EnumerateArray().Select(r => Read(r, target)).OfType<Release>().MaxBy(r => r.Version);
+        var best = json.RootElement.EnumerateArray().Select(r => Read(r, wanted)).OfType<Release>().MaxBy(r => r.Version);
         if (best == null || best.Version <= Parse(version)) return UpdateState.Current;
         _found = best;
         return UpdateState.Available;
@@ -76,13 +76,13 @@ public sealed class Updater(string folder, string program, string version, strin
 
     static Version Parse(string s) => Version.TryParse(s.TrimStart('v'), out var v) ? v : new(0, 0);
 
-    Release? Read(JsonElement r, string target)
+    Release? Read(JsonElement r, string wanted)
     {
         if (r.GetProperty("draft").GetBoolean() || !Version.TryParse(r.GetProperty("tag_name").GetString()!.TrimStart('v'), out var v)) return null;
         foreach (var a in r.GetProperty("assets").EnumerateArray())
         {
             string name = a.GetProperty("name").GetString()!, url = a.GetProperty("browser_download_url").GetString()!;
-            if (!name.EndsWith($"-{target}.zip") && !name.EndsWith($"-{target}.tar.gz")) continue;
+            if (!name.EndsWith($"-{wanted}.zip") && !name.EndsWith($"-{wanted}.tar.gz")) continue;
             if (feed == null && !url.StartsWith(Page + "/download/", StringComparison.OrdinalIgnoreCase)) return null;
             string hash = a.TryGetProperty("digest", out var d) && d.GetString() is { } text && text.StartsWith("sha256:") ? text[7..] : "";
             return new(v, name, url, a.GetProperty("size").GetInt64(), hash, News(r.GetProperty("body").GetString() ?? "", Parse(version)));

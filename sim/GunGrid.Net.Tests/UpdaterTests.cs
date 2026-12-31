@@ -31,6 +31,7 @@ public sealed class UpdaterTests : IDisposable
     }
     public void Dispose() { _web.Close(); Directory.Delete(_dir, true); }
 
+    const string Here = "test-x64"; // not every system the tests run on has a download
     static bool Zip => OperatingSystem.IsWindows();
     string Game => Path.Combine(_dir, "game");
 
@@ -56,10 +57,10 @@ public sealed class UpdaterTests : IDisposable
     {
         tag_name = tag, draft, prerelease = true, body = $"Text\n\nNew in {tag[1..]}:\n- *Big* news, see [here](http://x)\n\nNew in 0.1.0:\n- Old news",
         assets = new[] { new { name = "GunGrid-1-other-x64.zip", size = 1L, digest = "", browser_download_url = _url + "wrong" },
-            new { name = $"GunGrid-{tag[1..]}-{target ?? Updater.Target}.{(Zip ? "zip" : "tar.gz")}", size = (long)_pack.Length, digest = digest ?? "sha256:" + Convert.ToHexString(SHA256.HashData(_pack)).ToLowerInvariant(), browser_download_url = _url + "pack" } },
+            new { name = $"GunGrid-{tag[1..]}-{target ?? Here}.{(Zip ? "zip" : "tar.gz")}", size = (long)_pack.Length, digest = digest ?? "sha256:" + Convert.ToHexString(SHA256.HashData(_pack)).ToLowerInvariant(), browser_download_url = _url + "pack" } },
     };
     void Offer(params object[] releases) => _feed = JsonSerializer.Serialize(releases);
-    Updater New(string version = "0.1.2") => new(Game, "play", version, _url + "feed");
+    Updater New(string version = "0.1.2") => new(Game, "play", version, _url + "feed", Here);
     string Read(params string[] path) => File.ReadAllText(Path.Combine([Game, .. path]));
 
     void Untouched()
@@ -123,7 +124,7 @@ public sealed class UpdaterTests : IDisposable
     [Fact]
     public async Task WithoutAConnectionItSaysSo()
     {
-        using var u = new Updater(Game, "play", "0.1.2", "http://127.0.0.1:1/feed"); await u.Check();
+        using var u = new Updater(Game, "play", "0.1.2", "http://127.0.0.1:1/feed", Here); await u.Check();
         Assert.Equal(UpdateState.Failed, u.State); Assert.Contains("online", u.Problem);
         _feed = "<html>"; using var odd = New(); await odd.Check(); Assert.Equal(UpdateState.Failed, odd.State);
     }
