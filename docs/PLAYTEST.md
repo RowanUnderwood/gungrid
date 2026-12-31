@@ -47,6 +47,7 @@ Not judged by a person: how sneaking feels, the size of the ambush bonus, the di
 - Two copies of the game on one computer play, pause, surrender and start again (`tools/nettest.sh`).
 - Not tried yet: how lag feels, controller against mouse between people.
 - 31 December: a match through the router and back works (`ROUTER=1 bash tools/nettest.sh`, 7 to 10 ms), and so does one over the internet with the guest on a phone hotspot. The test found that the game could quit before it had closed the port, because it searched for the router again first.
+- 31 December: the Windows ARM64 build runs without problems on a real computer (NVIDIA RTX Spark laptop). It was the guest in the hotspot match, against a Steam Deck (Linux x64) as host. Before, ARM was only tested on GitHub's build machines.
 
 ## Defence pass, 31 December 2026
 From the first match between two people (seed 49958, 30 minutes): armies were lured off in pieces, and buildings fell unnoticed. Neither player had used HOLD, and "under attack" was shown only with a controller.
@@ -58,5 +59,4 @@ From the first match between two people (seed 49958, 30 minutes): armies were lu
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
 - Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen.
-- Never run: Windows ARM64 build, RTX Spark.
 - The AI can still need long to break a passive opponent on some seeds (seed 1: 30.5 minutes).
