@@ -179,6 +179,12 @@ public sealed partial class World
                 }
                 break;
 
+            case CommandType.Signal:
+                if (!Enum.IsDefined((Signal)c.Arg) || Tick - t.Said.tick < 20) break;
+                t.Said = ((Signal)c.Arg, pos, Tick);
+                Events.Add(new(EventType.Signal, pos, default, c.Arg, c.Team));
+                break;
+
             case CommandType.Attack:
                 if (Find(c.Target) is { } target && Hostile(c.Team, target) && CanSee(c.Team, target))
                     foreach (var e in Mine(c, e => e.Mounts.Length > 0)) SetOrder(e, new Order { Type = OrderType.Attack, Target = target.Id }, c.Queue);

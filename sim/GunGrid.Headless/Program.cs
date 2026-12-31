@@ -3,10 +3,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using GunGrid.Sim;
 
-// GunGrid.Headless batch [matches] [firstSeed] [outFile]   AI against AI, one JSON line per match
+// GunGrid.Headless batch [matches] [firstSeed] [outFile] [sides] [damage]   AI against AI, one JSON line per match; sides such as 0011, damage such as 1.5,1,1
 // GunGrid.Headless idle [seeds]                            AI against a player who does nothing
 // GunGrid.Headless siege [seeds] [firstSeed]               AI against idle units holding the high ground, as in playtest 9199
-// GunGrid.Headless record [seed] [folder]                  AI against AI, written as a match log
+// GunGrid.Headless record [seed] [folder] [sides]          AI against AI, written as a match log
 // GunGrid.Headless replay file [--from s] [--to s] [--step s]   runs a match log again; with a window, prints it in detail
 // GunGrid.Headless bait                                    one fast unit teases idle units toward a larger force, as in playtest 49958
 // GunGrid.Headless map [name]                              prints a map as text
@@ -17,11 +17,19 @@ int Int(int i, int fallback) => int.TryParse(args.ElementAtOrDefault(i), out int
 
 if (mode == "serve") { new Bridge(Int(1, 7777)).Run(); return; }
 
+// "0011" is two against two; damage factors may follow, separated by commas.
+WorldOptions Match(ulong seed, string? sides, string? damage = null)
+{
+    sides ??= "01"; var x = damage?.Split(',').Select(d => float.Parse(d, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+    return new() { Seed = seed, Map = sides.Length == 2 ? Map.Small : sides.Length <= 4 ? Map.Large : Map.Load, Players = [.. sides.Select((c, i) => new PlayerSetup(c - '0', x?[i] ?? 1))] };
+}
+Bot[] Ais(World w) => [.. w.Teams.Select(t => new Bot(w, t.Index, w.Options.Seed))];
+
 if (mode == "record")
 {
-    var w = new World(new() { Seed = (ulong)Int(1, 1) });
-    var bots = new[] { new Bot(w, 0, w.Options.Seed), new Bot(w, 1, w.Options.Seed) };
-    var log = new MatchLog(w, args.ElementAtOrDefault(2) ?? "playtests", "AI-0", "AI-1");
+    var w = new World(Match((ulong)Int(1, 1), args.ElementAtOrDefault(3)));
+    var bots = Ais(w);
+    var log = new MatchLog(w, args.ElementAtOrDefault(2) ?? "playtests", [.. w.Teams.Select(t => $"AI-{t.Index}")]);
     while (w.Winner < 0 && w.Seconds < 2100) { foreach (var b in bots) b.Step(); w.Step(); log.Step(); }
     log.Close();
     Console.WriteLine(log.Failure ?? log.SummaryPath);
@@ -36,7 +44,7 @@ if (mode == "replay")
     float from = Option("--from", -1), to = Option("--to", from + 60), step = Option("--step", 5);
     if (r.Rules != MatchLog.Rules) Console.WriteLine($"WARNING: recorded with rules {r.Rules}, this build has {MatchLog.Rules}. The match may play out differently.");
     var w = new World(r.Options);
-    var log = new MatchLog(w, null, r.Players[0], r.Players[1], info: r.Info);
+    var log = new MatchLog(w, null, r.Players, info: r.Info);
     int note = 0;
     void Notes() { while (note < r.Notes.Count && r.Notes[note].tick <= w.Tick) log.Note(r.Notes[note++].note); }
     Notes();
@@ -75,11 +83,10 @@ if (mode == "bait") { Bait.Run(); return; }
 if (mode == "load")
 {
     int[] sides = [.. (args.ElementAtOrDefault(1) ?? "0123").Select(c => c - '0')];
-    string map = sides.Length == 2 ? Map.Small : sides.Length <= 4 ? Map.Large : Map.Load;
     for (int warm = 1; warm >= 0; warm--) // a short match first, so that the compiler is done
     {
-        var w = new World(new() { Seed = (ulong)Int(2, 1), Map = map, Players = [.. sides.Select(s => new PlayerSetup(s))] });
-        var bots = sides.Select((_, i) => new Bot(w, i, w.Options.Seed)).ToArray();
+        var w = new World(Match((ulong)Int(2, 1), string.Concat(sides)));
+        var bots = Ais(w);
         float minutes = warm == 1 ? 6 : Int(3, 20);
         var rows = new List<(double all, double bots, double vision, double units, double paths, double shots, int fields, int count, int tick, int gc)>();
         double Ms(long t) => t * 1000.0 / Stopwatch.Frequency;
@@ -93,7 +100,7 @@ if (mode == "load")
         }
         if (warm == 1) continue;
         double At(IEnumerable<double> v, double q) { var l = v.Order().ToList(); return l[Math.Min(l.Count - 1, (int)(l.Count * q))]; }
-        Console.WriteLine($"{sides.Length} players on {map}, seed {w.Options.Seed}, {w.Seconds / 60:0.0} min, winner {w.Winner}, most units {rows.Max(r => r.count)}, most path fields in a tick {rows.Max(r => r.fields)}");
+        Console.WriteLine($"{sides.Length} players on {w.Options.Map}, seed {w.Options.Seed}, {w.Seconds / 60:0.0} min, winner {w.Winner}, most units {rows.Max(r => r.count)}, most path fields in a tick {rows.Max(r => r.fields)}");
         Console.WriteLine($"  ms per tick        average      p99    worst    over 8 ms   over 16 ms  (of {rows.Count})");
         void Line(string n, Func<(double all, double bots, double vision, double units, double paths, double shots, int fields, int count, int tick, int gc), double> f) =>
             Console.WriteLine($"  {n,-16}{rows.Average(f),10:0.00}{At(rows.Select(f), 0.99),9:0.00}{rows.Max(f),9:0.0}{rows.Count(r => f(r) > 8),13}{rows.Count(r => f(r) > 16),13}");
@@ -166,23 +173,32 @@ const int limit = 35 * 60 * World.TicksPerSecond;
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) } };
 var lines = new string[count];
 var results = new (int winner, float minutes, double ms)[count];
+var corners = new (int[] start, int[] side, int[] outAt, int joined, int helped)[count];
 var notes = new ((float t2, float t3, float income)[] teams, int attacks, int raids)[count];
 Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i =>
 {
     ulong seed = (ulong)(first + i);
     var clock = Stopwatch.StartNew();
-    var w = new World(new() { Seed = seed });
-    var bots = new[] { new Bot(w, 0, seed), new Bot(w, 1, seed) };
+    var w = new World(Match(seed, args.ElementAtOrDefault(4), args.ElementAtOrDefault(5)));
+    var bots = Ais(w);
     while (w.Winner < 0 && w.Tick < limit) { foreach (var b in bots) b.Step(); w.Step(); }
     results[i] = (w.Winner, w.Seconds / 60, clock.Elapsed.TotalMilliseconds);
     notes[i] = (w.Teams.Select(t => (t.Tier2Tick / 1800f, t.Tier3Tick / 1800f, t.Gathered / (w.Seconds / 60))).ToArray(), bots.Sum(b => b.Attacks.Count), bots.Sum(b => b.Attacks.Count(a => a.raid)));
+    corners[i] = ([.. w.Teams.Select(t => t.Start)], [.. w.Teams.Select(t => t.Side)], [.. w.Teams.Where(t => t.Out).Select(t => t.OutTick)], bots.Sum(b => b.Joined), bots.Sum(b => b.Helped));
     lines[i] = JsonSerializer.Serialize(new { seed, winner = w.Winner, seconds = w.Seconds, hash = w.Hash().ToString("x16"), teams = w.Teams.Select(MatchReport.Of) }, json);
 });
 if (args.ElementAtOrDefault(3) is { } path) File.WriteAllLines(path, lines);
 int W(int t) => results.Count(r => r.winner == t);
 var times = results.Select(r => r.minutes).Order().ToList();
-Console.WriteLine($"{count} matches: team0 {W(0)}, team1 {W(1)}, draw {W(World.Draw)}, timeout {W(-1)}");
+Console.WriteLine($"{count} matches: {string.Join(", ", corners[0].side.Distinct().Select(s => $"team{s} {W(s)}"))}, draw {W(World.Draw)}, timeout {W(-1)}");
 Console.WriteLine($"length min/median/max: {times[0]:0.0} / {times[count / 2]:0.0} / {times[^1]:0.0} min; {results.Average(r => r.ms) / 1000:0.0} s of CPU each");
+if (corners[0].side.Length > 2)
+{
+    var byStart = new int[corners.Max(c => c.start.Max()) + 1];
+    for (int i = 0; i < count; i++) for (int p = 0; p < corners[i].start.Length; p++) if (corners[i].side[p] == results[i].winner) byStart[corners[i].start[p]]++;
+    var gone = corners.Where(c => c.outAt.Length > 0).Select(c => c.outAt.Min() / 1800f).Order().ToList();
+    Console.WriteLine($"winners by corner {string.Join(" ", byStart)}; first player out at median {(gone.Count == 0 ? 0 : gone[gone.Count / 2]):0.0} min; attacks joined {corners.Average(c => c.joined):0.0}, help sent {corners.Average(c => c.helped):0.0} per match");
+}
 string Mid(IEnumerable<float> v) { var l = v.Where(x => x > 0).Order().ToList(); return l.Count == 0 ? "-" : $"{l[l.Count / 10]:0.0}/{l[l.Count / 2]:0.0}/{l[l.Count * 9 / 10]:0.0} ({l.Count})"; }
 var all = notes.SelectMany(n => n.teams).ToList();
 Console.WriteLine($"p10/p50/p90: tier 2 min {Mid(all.Select(t => t.t2))}, tier 3 min {Mid(all.Select(t => t.t3))}, gathered per min {Mid(all.Select(t => t.income))}; attacks {notes.Average(n => n.attacks):0.0}, raids {notes.Average(n => n.raids):0.0} per match");

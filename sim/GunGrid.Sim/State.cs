@@ -122,6 +122,8 @@ public sealed class Team
     /// <summary>Every version of every design and hero loadout saved in this match, also those replaced or dismantled since.</summary>
     public readonly List<Plan> Plans = [];
     internal int SneakWarnTick = -1000;
+    /// <summary>The latest quick message.</summary>
+    public (Signal what, Vector2 at, int tick) Said = (Signal.Yes, default, -1000);
     internal int HeroGroups = 1 << 1;
     public int UnitsBuilt, UnitsLost, ModulesFound, ChestsOpened, Gathered;
     public float DamageDealt;
