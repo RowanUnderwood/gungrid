@@ -2,6 +2,7 @@
 
 FOLDER holds an unpacked game and is changed. PACKAGE is the download it is offered as version 99.0.0.
 """
+import glob
 import hashlib
 import http.server
 import json
@@ -13,11 +14,12 @@ import sys
 import threading
 import time
 
-folder, package = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
+folder, package = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(glob.glob(sys.argv[2])[0]).resolve()
 windows = os.name == "nt"
 program = folder / ("GunGrid.exe" if windows else "GunGrid.x86_64")
 target = package.name.split("-", 2)[2]
 data, out = package.read_bytes(), folder.parent / "update-result.txt"
+log = folder.parent / "update-output.txt"
 damaged = False
 
 
@@ -40,11 +42,12 @@ def state(): return {str(p.relative_to(folder)): (p.stat().st_size, p.stat().st_
 def run(want):
     out.unlink(missing_ok=True)
     args = [program, "--headless", "--", "--scene=update", f"--feed=http://127.0.0.1:{server.server_port}/feed", f"--out={out}"]
-    subprocess.run(args, timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=folder)
+    with open(log, "wb") as f: code = subprocess.run(args, timeout=180, stdin=subprocess.DEVNULL, stdout=f, stderr=f, cwd=folder).returncode
     end = time.time() + 90
     while time.time() < end and not (out.exists() and out.read_text()): time.sleep(0.5)
     text = out.read_text() if out.exists() else "nothing"
     print(f"{'ok  ' if want in text else 'FAIL'} wanted '{want}', got '{text}'")
+    if want not in text: print(f"exit code {code}; output of both versions:\n" + log.read_text(errors="replace")[-6000:])
     return want in text
 
 
@@ -62,6 +65,13 @@ else: folder.chmod(0o555)
 ok &= run("may not write") and state() == before
 if windows: subprocess.run(["icacls", str(folder), "/remove:d", "*S-1-1-0"], check=True, stdout=subprocess.DEVNULL)
 else: folder.chmod(0o755)
+if windows:
+    # Another program keeps a file open. Everything moved so far has to go back.
+    import ctypes
+    kernel = ctypes.windll.kernel32; kernel.CreateFileW.restype = ctypes.c_void_p
+    held = kernel.CreateFileW(str(stray), 0x80000000, 1, None, 3, 0, None)
+    ok &= run("could not be written or replaced") and state() == before
+    kernel.CloseHandle(ctypes.c_void_p(held))
 ok &= run("clean")
 after = state()
 swapped = after[program.name][1] != before[program.name][1] and not stray.exists() and (folder / "gungrid-settings.json").read_text() == "{}"

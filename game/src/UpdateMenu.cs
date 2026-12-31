@@ -72,7 +72,8 @@ public sealed class UpdateMenu(Main m)
         try
         {
             var how = new System.Diagnostics.ProcessStartInfo(Program) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Program)! };
-            foreach (string a in OS.GetCmdlineArgs()) how.ArgumentList.Add(a);
+            if (DisplayServer.GetName() == "headless") how.ArgumentList.Add("--headless"); // the engine keeps this one to itself
+            foreach (string a in OS.GetCmdlineArgs().Where(a => a != "--headless")) how.ArgumentList.Add(a);
             string[] own = [.. OS.GetCmdlineUserArgs().Select(a => a == "--scene=update" ? "--scene=updated" : a)];
             if (own.Length > 0) { how.ArgumentList.Add("--"); foreach (string a in own) how.ArgumentList.Add(a); }
             using var next = System.Diagnostics.Process.Start(how);
