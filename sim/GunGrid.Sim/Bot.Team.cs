@@ -3,6 +3,21 @@ using System.Numerics;
 namespace GunGrid.Sim;
 
 /// <summary>
+/// The AIs of a match: for every player who is not human, and for those who have left or given up while their side fights on.
+/// In a multiplayer match only the host has them.
+/// </summary>
+public sealed class Crew(World w, Action<Command>? submit = null)
+{
+    readonly Bot?[] _bots = new Bot?[w.Teams.Length];
+    /// <summary>Call after every World.Step or before it, but always at the same point.</summary>
+    public void Step()
+    {
+        foreach (var t in w.Teams)
+            if (!t.Out && (!t.Human || t.GaveUp)) (_bots[t.Index] ??= new Bot(w, t.Index, w.Options.Seed) { Divert = submit }).Step();
+    }
+}
+
+/// <summary>
 /// What the AI does with more than one opponent or with team mates: choosing whom to attack, sharing out the map, helping
 /// and joining team mates, and acting on their quick messages. None of it is used in a duel on a map with two bases.
 /// </summary>

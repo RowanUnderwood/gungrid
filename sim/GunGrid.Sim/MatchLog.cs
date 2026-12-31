@@ -90,7 +90,7 @@ public sealed class MatchLog
         var t = _w.Teams[c.Team];
         if (c.Type == CommandType.Surrender && _w.Winner < 0) Event($"{Who(c.Team)} surrendered");
         if (c.Type == CommandType.Signal && Enum.IsDefined((Signal)c.Arg) && _w.Teams[c.Team].Human) Event($"{Who(c.Team)} to the team: {(Signal)c.Arg} at {c.X:0},{c.Y:0}");
-        if (c.Type == CommandType.Leave) Event($"{Who(c.Team)} left, the AI plays on");
+        if (c.Type == CommandType.Leave) Event($"{Who(c.Team)} left{(c.Text == null ? "" : $" ({c.Text})")}, the AI plays on");
         if (c.Type == CommandType.Buy)
         {
             var from = c.Target == 0 ? t.Shop : _w.Find(c.Target)?.Offers ?? [];

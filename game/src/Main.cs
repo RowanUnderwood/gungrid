@@ -63,7 +63,7 @@ public sealed partial class Main : Node3D
     public int Difficulty;
     sealed record Settings(int Difficulty = 0, bool EdgeScroll = true, bool SlowMo = true, bool Muted = false,
         int PadStyle = 0, float PadSpeed = 1, bool PadSlowWheel = true, bool PadRumble = true,
-        string Name = "", int Port = GunGrid.Net.Session.DefaultPort, string JoinAddress = "", bool ShareData = false);
+        string Name = "", int Port = GunGrid.Net.Session.DefaultPort, string JoinAddress = "", bool ShareData = false, bool FriendFoe = false);
 
     /// <summary>Beside the match logs' folder, for the same reason.</summary>
     static string SettingsFile => Path.Combine(Path.GetDirectoryName(LogFolder())!, "gungrid-settings.json");
@@ -75,7 +75,7 @@ public sealed partial class Main : Node3D
             if (!File.Exists(SettingsFile) || System.Text.Json.JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile)) is not { } s) return;
             (Difficulty, EdgeScroll, SlowMo, Sfx.Muted) = (Math.Clamp(s.Difficulty, 0, Levels.Length - 1), s.EdgeScroll, s.SlowMo, s.Muted);
             (Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble) = (Math.Clamp(s.PadStyle, 0, 3), Math.Clamp(s.PadSpeed, 0.5f, 2), s.PadSlowWheel, s.PadRumble);
-            (Net.Name, Net.Port, Net.Address) = (NetMenu.Trim(s.Name, 12), s.Port is > 0 and < 65536 ? s.Port : Net.Port, NetMenu.Trim(s.JoinAddress, 40)); _shareData = s.ShareData;
+            (Net.Name, Net.Port, Net.Address) = (NetMenu.Trim(s.Name, 12), s.Port is > 0 and < 65536 ? s.Port : Net.Port, NetMenu.Trim(s.JoinAddress, 40)); _shareData = s.ShareData; Hud.FriendFoe = s.FriendFoe;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { GD.Print("Settings not read: " + e.Message); }
     }
@@ -83,7 +83,7 @@ public sealed partial class Main : Node3D
     public void SaveSettings()
     {
         if (_args.ContainsKey("scene")) return; // tests must not change the player's settings
-        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted, Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble, Net.Name, Net.Port, Net.Address, _shareData))); }
+        try { File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(new Settings(Difficulty, EdgeScroll, SlowMo, Sfx.Muted, Pad.Style, Pad.Speed, Pad.SlowWheel, Pad.Rumble, Net.Name, Net.Port, Net.Address, _shareData, Hud.FriendFoe))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { GD.Print("Settings not saved: " + e.Message); }
     }
 
@@ -110,35 +110,43 @@ public sealed partial class Main : Node3D
         if (what == NotificationWMCloseRequest || what == NotificationExitTree) { Net?.Leave(quitting: true); EndLog(); }
     }
 
-    /// <param name="net">Set for a match against another player.</param>
-    public void Start(bool arena, GunGrid.Net.MatchStart? net = null)
+    /// <param name="setup">Set for a match from a lobby; otherwise one against one at the chosen difficulty.</param>
+    /// <param name="online">The lobby was a multiplayer one.</param>
+    public void Start(bool arena, GunGrid.Net.MatchStart? setup = null, bool online = false)
     {
         EndLog();
         View?.QueueFree();
-        _online = net != null; _cut = null;
-        Me = Pal.Mine = net != null ? Net.Session!.Team : 0;
-        _level = arena || net != null ? 0 : Difficulty;
-        W = new World(!arena && net == null && _loadTest != null ? _loadTest : new() { Seed = net?.Seed ?? Seed, Arena = arena, Players = [new(0, arena ? 1 : Levels[_level].boost), new(1)] });
+        _online = online; _cut = null; _setup = setup;
+        Me = setup?.You ?? 0;
+        Names = setup?.Players.Select(p => p.Name).ToArray() ?? ["Player", "AI"];
+        _level = arena || setup != null ? 0 : Difficulty;
+        W = new World(setup?.Options() ?? (!arena && _loadTest != null ? _loadTest : new() { Seed = Seed, Arena = arena, Players = [new(0, arena ? 1 : Levels[_level].boost), new(1, Human: false)] }));
+        while (Names.Length < W.Teams.Length) Names = [.. Names, $"AI {Names.Length}"]; // --scene=load
+        Pal.Use(W, Me, setup?.Players.Select(p => p.Colour).ToArray());
         View = new WorldView { ViewTeam = Me }; AddChild(View); View.Load(W);
         View.Reveal = arena;
-        _bots.Clear();
+        _bots.Clear(); _crew = arena || online ? null : new Crew(W); // online the host's session has them
         if (arena) GiveArenaModules();
-        else if (net == null) for (int i = 1; i < W.Teams.Length; i++) _bots.Add(new Bot(W, i, Seed));
         Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
         Designer.Reset(); Plans.Close(); Hud.Reset(); ResetAlerts();
-        if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + (b.Pos.Y > b.Pos.X ? new NVec(3, -3) : new NVec(-3, 3)); // toward the middle of the map
+        if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + (W.Teams.Length > 2 || W.Map.Size > 72 ? NVec.Normalize(new NVec(W.Map.Size / 2f) - b.Pos) * 4.2f : b.Pos.Y > b.Pos.X ? new NVec(3, -3) : new NVec(-3, 3)); // toward the middle of the map
         _heroGroup = 1;
         if (My.HeroId != 0) { Group(1).Add(My.HeroId); Select([My.HeroId]); }
         Playing = true;
         if (!arena && (!_args.ContainsKey("scene") || _args.ContainsKey("log")))
-            _log = net == null ? new MatchLog(W, LogFolder(), "Player", "AI", info: new(Version, [Platform]))
-                : new MatchLog(W, LogFolder(), Net.Names[0], Net.Names[1], net.When, new(Version, Net.Platforms, net.Connection));
+            _log = new MatchLog(W, LogFolder(), Names, setup?.When, setup == null ? new(Version, [Platform]) : new(Version, [.. setup.Players.Select(p => p.Platform)], online ? setup.Connection : null));
         _designing = _pausing = 0; _scheme = null;
         if (arena) Designer.Open();
     }
 
     int _level; // difficulty of the match being played
     WorldOptions? _loadTest; // --scene=load
+    GunGrid.Net.MatchStart? _setup; Crew? _crew;
+    /// <summary>Of every player, in their order.</summary>
+    public string[] Names = ["Player", "AI"];
+    /// <summary>More than two players, or a side of several.</summary>
+    public bool Many => W.Teams.Length > 2;
+    public bool Won => W.Winner == My.Side;
 
     void GiveArenaModules()
     {
@@ -146,7 +154,11 @@ public sealed partial class Main : Node3D
             for (int i = 0; i < d.Kind switch { ModuleKind.Weapon => 4, ModuleKind.Body => 2, _ => 2 }; i++) W.Give(My, d.Id, 5);
     }
 
-    public void Send(Command c) { c.Team = Me; if (_online) Net.Session?.Submit(c); else W.Submit(c); }
+    public void Send(Command c)
+    {
+        if (!Over && (My.Out || My.GaveUp)) { Hud.Say(My.Out ? "You are out. You can watch, or leave in the menu." : "You gave up. The AI plays on for you."); return; }
+        c.Team = Me; if (_online) Net.Session?.Submit(c); else W.Submit(c);
+    }
 
     public override void _Process(double delta)
     {
@@ -183,6 +195,7 @@ public sealed partial class Main : Node3D
         long began = System.Diagnostics.Stopwatch.GetTimestamp();
         int before = W.Winner;
         foreach (var b in _bots) b.Step();
+        _crew?.Step();
         W.Step();
         if (_log is { } log) { bool fine = log.Failure == null; log.Step(); if (fine && log.Failure != null) Hud.Say("Match log could not be saved: " + log.Failure); }
         if (_online) Net.Session?.EndTick(W);
@@ -203,6 +216,8 @@ public sealed partial class Main : Node3D
             // A copy joins every control group its original is in.
             if (e.Type == EventType.Produced && e.Parent != 0 && e.Team == Me) foreach (var g in Groups.Values) if (g.Contains(e.Parent)) g.Add(e.Id);
             if (e.Type is EventType.Hit or EventType.Crit && e.Team != Me && W.Find(e.Id) is { } hurt && hurt.Team == Me) Alert(hurt);
+            else if (e.Type is EventType.Hit or EventType.Crit && Many && W.Find(e.Id) is { IsBuilding: true } theirs && theirs.Team < World.Neutral && W.Allied(theirs.Team, Me) && !W.Allied(e.Team, Me)) AlertMate(theirs);
+            if (e.Type is EventType.PlayerOut or EventType.PlayerLeft or EventType.Signal) { News(e); continue; }
             if (!View.EventVisible(e.A)) continue;
             float far = NVec.Distance(e.A, View.Focus), vol = -Math.Max(0, far - 10) * 0.9f;
             if (vol < -30) continue;
@@ -214,8 +229,9 @@ public sealed partial class Main : Node3D
             if (s != null) Sfx.Play(s, vol);
         }
         WatchForEnemies();
+        if (Many) WatchBases();
         if (before < 0 && W.Winner >= 0) { Pad.Wheel.Close(); Designer.Close(); ShopOpen = false; Cursor = Mode.None; }
-        if (before < 0 && W.Winner >= 0) Sfx.Play(W.Winner == Me ? "win" : "lose");
+        if (before < 0 && W.Winner >= 0) Sfx.Play(Won ? "win" : "lose");
     }
 
     readonly Dictionary<int, int> _idleSince = [];
@@ -653,9 +669,10 @@ public sealed partial class Main : Node3D
             if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) HelpOpen = false;
             return;
         }
-        float at = 134;
-        bool Item(string label, string? tip = null, Color? c = null) { var hit = ui.Button(new(cx - 80, at, 160, 22), label, tip: tip, colour: c); at += 26; return hit; }
-        if (Item("SKIRMISH VS AI", c: Pal.LCyan)) Start(false);
+        float at = 128;
+        bool Item(string label, string? tip = null, Color? c = null) { var hit = ui.Button(new(cx - 80, at, 160, 22), label, tip: tip, colour: c); at += 25; return hit; }
+        if (Item("SKIRMISH VS AI", "One against one, at the difficulty in the settings", Pal.LCyan)) Start(false);
+        if (Item("TEAMS AND FREE-FOR-ALL", "Up to four players: AI team mates, AI opponents, your own setup", Pal.LCyan)) Net.OpenSolo();
         if (Item("MULTIPLAYER", "Play against someone on your network or over the internet", Pal.LCyan)) Net.Open();
         if (Item("DESIGN ARENA", "Every module unlocked. Design units and fight them right away.")) Start(true);
         if (Item("HOW TO PLAY")) HelpOpen = true;
@@ -679,29 +696,43 @@ public sealed partial class Main : Node3D
         bool Next(string label, string? tip = null, Color? c = null) { var hit = ui.Button(new(x, 252, 80, 18), label, tip: tip, colour: c); x += 90; return hit; }
         if (Next(_online ? "CLOSE" : "RESUME")) Paused = false;
         // Carried out as an order, so time has to run again; the log then has a proper end.
-        if (match && Next(_giveUp ? "REALLY?" : "SURRENDER", "Give up. Saves the match log and shows the result and both sides' plans.", Pal.LRed)) { if (_giveUp) { Send(new() { Type = CommandType.Surrender }); Paused = false; } else _giveUp = true; }
-        if (_online) { if (Next(held ? "GO ON" : "PAUSE", "Stops the match for both players. Either of you can go on. (P)")) PauseMatch(); }
-        else if (Next("RESTART")) { Start(W.Options.Arena); return; }
-        if (Next(_online ? "LEAVE" : "MENU", _online ? "Ends the match and tells the other player" : null)) Leave();
+        if (match && Next(_giveUp ? "REALLY?" : "SURRENDER", Many && W.Teams.Any(t => t.Index != Me && t.Human && !t.GaveUp && !t.Out && W.Allied(t.Index, Me)) ? "The AI plays on for you. Your side gives up once every person on it has." : "Give up. Saves the match log and shows the result and everybody's plans.", Pal.LRed)) { if (_giveUp) { Send(new() { Type = CommandType.Surrender }); Paused = false; } else _giveUp = true; }
+        if (_online) { if (Next(held ? "GO ON" : "PAUSE", $"Stops the match for everybody. Anybody can go on. {Net.Session?.PausesLeft(Me)} pauses left. (P)")) PauseMatch(); }
+        else if (Next("RESTART")) { Start(W.Options.Arena, _setup); return; }
+        if (Next(_online ? "LEAVE" : "MENU", _online ? Net.Session?.IsHost == true ? "You host: this ends the match for everybody" : Many ? "The AI plays on for you" : "Ends the match and tells the other player" : null)) Leave();
     }
 
     void EndScreen(Ui ui)
     {
         float cx = ui.Size.X / 2;
-        ui.Panel(new(cx - 130, 80, 260, 146), _cut != null ? Pal.Yellow : W.Winner == Me ? Pal.LGreen : Pal.LRed);
-        string s = _cut != null ? "STOPPED" : W.Winner == Me ? "VICTORY" : W.Winner == World.Draw ? "DRAW" : "DEFEAT";
-        ui.DrawSetTransform(new(cx - s.Length * 9, 90), 0, new(3, 3)); ui.Text(0, 0, s, _cut != null ? Pal.Yellow : W.Winner == Me ? Pal.LGreen : Pal.LRed); ui.DrawSetTransform(Vector2.Zero);
-        ui.Text(cx - 118, 122, $"{"",-16}{"YOU",7}{"ENEMY",9}", Pal.Grey);
-        var (a, b) = (My, W.Teams[1 - Me]);
+        if (Many) ui.Panel(new(cx - 190, 80, 380, 146), _cut != null ? Pal.Yellow : Won ? Pal.LGreen : Pal.LRed);
+        else ui.Panel(new(cx - 130, 80, 260, 146), _cut != null ? Pal.Yellow : Won ? Pal.LGreen : Pal.LRed);
+        string s = _cut != null ? "STOPPED" : Won ? "VICTORY" : W.Winner == World.Draw ? "DRAW" : "DEFEAT";
+        ui.DrawSetTransform(new(cx - s.Length * 9, 90), 0, new(3, 3)); ui.Text(0, 0, s, _cut != null ? Pal.Yellow : Won ? Pal.LGreen : Pal.LRed); ui.DrawSetTransform(Vector2.Zero);
         int row = 0;
-        void Row(string n, int x, int y) => ui.Text(cx - 118, 134 + row++ * 10, $"{n,-16}{x,7}{y,9}", Pal.White);
-        Row("Units built", a.UnitsBuilt, b.UnitsBuilt); Row("Units lost", a.UnitsLost, b.UnitsLost); Row("Modules looted", a.ModulesFound, b.ModulesFound); Row("Damage", (int)a.DamageDealt, (int)b.DamageDealt);
+        if (Many)
+        {
+            float x = cx - 178;
+            ui.Text(x, 118, $"{"",-16}{"Built",7}{"Lost",7}{"Looted",9}{"Damage",9}", Pal.Grey);
+            foreach (var t in W.Teams.OrderBy(t => t.Side == W.Winner ? -1 : t.Side).ThenBy(t => t.Index).Take(4)) // the winners first
+            {
+                float y = 129 + row++ * 10;
+                ui.Text(x, y, $"{Names[t.Index],-14}{(char)('A' + t.Side)}", Pal.Team(t.Index)); ui.Text(x + 96, y, $"{t.UnitsBuilt,7}{t.UnitsLost,7}{t.ModulesFound,9}{(int)t.DamageDealt,9}{(t.Side == W.Winner ? "  won" : "")}", Pal.White);
+            }
+        }
+        else
+        {
+            ui.Text(cx - 118, 122, $"{"",-16}{"YOU",7}{"ENEMY",9}", Pal.Grey);
+            var (a, b) = (My, W.Teams[1 - Me]);
+            void Row(string n, int x, int y) => ui.Text(cx - 118, 134 + row++ * 10, $"{n,-16}{x,7}{y,9}", Pal.White);
+            Row("Units built", a.UnitsBuilt, b.UnitsBuilt); Row("Units lost", a.UnitsLost, b.UnitsLost); Row("Modules looted", a.ModulesFound, b.ModulesFound); Row("Damage", (int)a.DamageDealt, (int)b.DamageDealt);
+        }
         if (_cut != null) ui.Text(cx - 118, 178, $"{_cut} at {(int)W.Seconds / 60}:{(int)W.Seconds % 60:00}", Pal.Yellow);
         else ui.Text(cx - 118, 178, $"Time {(int)W.Seconds / 60}:{(int)W.Seconds % 60:00}   Seed {W.Options.Seed}" + (_level > 0 ? "   " + Levels[_level].name : ""), Pal.Grey);
         if (_log is { Failure: null, SummaryPath: { } saved }) ui.Text(cx - 118, 214, "Log: playtests/" + Path.GetFileName(saved), Pal.Dark);
-        if (ui.Button(new(cx - 119, 194, 76, 18), "PLANS", tip: "See every unit plan both sides used, and how it did", colour: Pal.LCyan)) Plans.Open();
+        if (ui.Button(new(cx - 119, 194, 76, 18), "PLANS", tip: "See every unit plan that was used, and how it did", colour: Pal.LCyan)) Plans.Open();
         else if (_online) { if (ui.Button(new(cx - 38, 194, 76, 18), "AGAIN", tip: "Back to the lobby")) ToLobby(); else if (ui.Button(new(cx + 43, 194, 76, 18), "LEAVE")) Leave(); }
-        else if (ui.Button(new(cx - 38, 194, 76, 18), "AGAIN")) { Seed++; Start(false); }
+        else if (ui.Button(new(cx - 38, 194, 76, 18), "AGAIN")) { Seed++; Start(false, _setup is { } same ? same with { Seed = Seed, When = DateTime.Now } : null); }
         else if (ui.Button(new(cx + 43, 194, 76, 18), "MENU")) Leave();
     }
 
@@ -726,7 +757,7 @@ public sealed partial class Main : Node3D
         if (scene == "share") { _script = ShareTest(); return; }
         if (scene is "update" or "updated") { _script = UpdateTest(scene == "updated"); return; }
         if (scene == "net") { _script = NetTest(); return; }
-        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; HelpOpen = _args.GetValueOrDefault("open") == "help"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); if (_args.GetValueOrDefault("open") == "update") Updates.Open(); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; HelpOpen = _args.GetValueOrDefault("open") == "help"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host" or "invite" or "solo") Net.Show(_args["open"]); if (_args.GetValueOrDefault("open") == "update") Updates.Open(); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
         if (scene == "load")
         {
             // --sides=0011 --seconds=600: an AI for each, all in view; frame times over 20 seconds after that time.
@@ -734,8 +765,10 @@ public sealed partial class Main : Node3D
             _loadTest = new() { Seed = Seed, Map = sides.Length > 4 ? Map.Load : Map.Large, Players = [.. sides.Select(c => new PlayerSetup(c - '0'))] };
             DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
         }
-        Start(scene is "arena" or "stress");
-        if (scene == "load") { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = true; }
+        // --scene=teams --sides=0011: a match from the setup screen, against the AI.
+        if (scene == "teams") { Net.OpenSolo(); Net.StartSolo(_args.GetValueOrDefault("sides", "0011")); }
+        else Start(scene is "arena" or "stress");
+        if (scene == "load") { _crew = null; _bots.AddRange(W.Teams.Select(t => new Bot(W, t.Index, Seed))); View!.Reveal = true; }
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
         if (scene == "stress")
         {
@@ -754,6 +787,7 @@ public sealed partial class Main : Node3D
         int ticks = (int)(float.Parse(_args.GetValueOrDefault("seconds", "0")) * World.TicksPerSecond);
         for (int i = 0; i < ticks; i++) Advance();
         switch (_args.GetValueOrDefault("open")) { case "designer": Designer.Open(); break; case "shop": ShopOpen = true; break; case "hero": Designer.Open(-1); break; }
+        if (_args.TryGetValue("look", out var whose)) View!.Focus = W.Find(W.Teams[int.Parse(whose)].BaseId)!.Pos; // at this player's base
         if (_args.ContainsKey("auto")) Designer.Auto();
         if (_args.TryGetValue("hold", out var part)) { Designer.Hold(part); Ui.Feed(new InputEventMouseMotion { Position = new(24 + 48 * 3 + 20, 49 + 48 * 1 + 20) }); }
         if (_args.ContainsKey("paused")) Paused = true;
@@ -1229,6 +1263,33 @@ public sealed partial class Main : Node3D
         Press(Key.Escape); yield return 0;
         Check("escape returns to the result", !Plans.IsOpen && !Paused);
         foreach (var _ in PadTest(Check)) yield return 0;
+
+        // A team match from the setup screen.
+        CloseMatch(); Net.Leave(); yield return 0; yield return 0;
+        IEnumerable<int> Push(string label) { if (Ui.Find(label) is { } at) foreach (var _ in Click(at)) yield return 0; else Check("there is a button " + label, false); yield return 0; }
+        foreach (string b in new[] { "TEAMS AND FREE-FOR-ALL", "FREE-FOR-ALL", "2 V 2", "START" }) foreach (var _ in Push(b)) yield return 0;
+        Check("a match of two teams starts", Playing && !Online && W.Teams.Length == 4 && W.Allied(0, 1) && !W.Allied(0, 2) && W.Map.Size == 112 && Names[1] == "Red AI");
+        Check("everybody has a colour", W.Teams.Select(t => Pal.Team(t.Index)).SequenceEqual([Pal.LCyan, Pal.LRed, Pal.Yellow, Pal.LGreen]) && Pal.Side(1) == Pal.LGreen && Pal.Side(2) == Pal.LRed);
+        foreach (var _ in Push("F")) yield return 0;
+        Check("the minimap switches to friend and foe", Hud.FriendFoe);
+        W.Find(My.BaseId)!.Hp = 0; Skip(0.2f); yield return 0;
+        Check("without a base the match goes on", W.Winner < 0 && !My.Out && Hud.Said("Your base is gone"));
+        W.Find(W.Teams[2].BaseId)!.Hp = 0; W.Find(W.Teams[3].BaseId)!.Hp = 0; Skip(0.2f); yield return 0; yield return 0;
+        Check("the side wins together", Over && Won && W.Winner == 0);
+        foreach (var _ in Push("PLANS")) yield return 0;
+        Check("plans open on an opponent", Plans.IsOpen && Plans.Side == 2);
+        foreach (var _ in Push("Red AI")) yield return 0;
+        Check("and show everybody", Plans.Side == 1);
+        Press(Key.Escape); yield return 0; yield return 0;
+        foreach (var _ in Push("AGAIN")) yield return 0;
+        Check("the same setup again", Playing && !Over && W.Teams.Length == 4);
+        Send(new() { Type = CommandType.Surrender }); Skip(0.2f); yield return 0;
+        Check("nobody but the AI is left on the side, so giving up ends it", Over && !Won);
+
+        Leave(); Net.OpenSolo(); Net.StartSolo("0123"); yield return 0;
+        W.Find(My.BaseId)!.Hp = 0; Skip(0.2f); yield return 0;
+        Check("a beaten player watches", !Over && My.Out && View!.Reveal && Hud.Said("You are out"));
+        Leave(); yield return 0;
         GD.Print(bad == 0 ? "UI TEST PASSED" : $"UI TEST FAILED: {bad}");
         string shots = Path.Combine(Path.GetDirectoryName(LogFolder())!, "build", "shots"); // res:// is not a folder in an exported game
         Directory.CreateDirectory(shots);

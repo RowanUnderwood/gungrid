@@ -259,10 +259,13 @@ public sealed partial class WorldView : Node3D
                     foreach (int z in new[] { -1, 1 }) Cube(ground + new Vector3(x, 0, z) * (e.Radius * (0.6f + 0.5f * e.LockProgress)) + Vector3.Up * 0.12f, new(0.14f, 0.24f, 0.14f), e.Locked ? Pal.Yellow : Pal.Grey);
             if (Selected.Contains(e.Id))
             {
-                RingAt(ground, e.Footprint > 0 ? e.Footprint * 0.72f : e.Radius + 0.16f, e.Team == ViewTeam ? Pal.LGreen : e.Team == 2 ? Pal.Yellow : Pal.LRed);
+                RingAt(ground, e.Footprint > 0 ? e.Footprint * 0.72f : e.Radius + 0.16f, e.Team == ViewTeam ? Pal.LGreen : e.Team >= World.Neutral ? Pal.Yellow : _w.Allied(e.Team, ViewTeam) ? Pal.LCyan : Pal.LRed);
                 if (e.MaxShield > 0 && e.Shield > 0) RingAt(ground, e.Radius + 0.28f, Pal.LBlue);
             }
             if (e.Kind == Kind.Worker && e.Cargo > 0) Cube(at + Vector3.Up * 0.48f, Vector3.One * 0.16f, e.CargoSilicon ? Pal.LBlue : Pal.White);
+            // Team mates carry a white mark, so that their colour need not be learned.
+            if (e.Team < World.Neutral && e.Team != ViewTeam && _w.Allied(e.Team, ViewTeam))
+                Cube(at + Vector3.Up * (e.Kind switch { Kind.Base => 2.75f, Kind.Factory => 2.1f, _ => 1.05f }), Vector3.One * (e.IsBuilding ? 0.26f : 0.15f), Pal.White, MathF.PI / 4);
             if (now(e)) Cube(at + Vector3.Up * 0.75f, Vector3.One * 0.1f, Pal.LBlue);
         }
         bool now(Entity e) => e.SlowUntil > _w.Seconds;

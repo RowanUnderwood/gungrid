@@ -7,7 +7,7 @@ namespace GunGrid.Game;
 /// <summary>The multiplayer screens: host, join, lobby. Owns the connection.</summary>
 public sealed class NetMenu(Main m)
 {
-    enum Page { None, Choose, Join, Name, Port, Session }
+    enum Page { None, Choose, Join, Name, Port, Lobby, Invite }
 
     Page _page;
     public bool IsOpen => _page != Page.None;
@@ -22,19 +22,34 @@ public sealed class NetMenu(Main m)
     List<string> _mine = [];
     Task<(bool open, string news, Upnp? router)>? _router; Upnp? _gateway; Task? _closing; string _routerNews = ""; bool _routerOpen; int _routerPort;
 
-    /// <summary>Both names and systems, host first, for the running match.</summary>
-    public string[] Names = ["Player", "Player"], Platforms = ["", ""];
+    /// <summary>The setup of matches against the AI alone. It stays as it was for the next one.</summary>
+    Lobby? _solo;
+    bool _alone; // that one is open
 
     public static string Trim(string? s, int max) => new([.. (s ?? "").Where(c => c is >= ' ' and <= '~').Take(max)]);
-    Player Self => new(Name, Main.Version, Main.Platform);
+    Player Self => new(Name.Trim().Length > 0 ? Name : "Player", Main.Version, Main.Platform);
 
-    public void Open() { _page = Page.Choose; _news = ""; }
+    public void Open() { _page = Page.Choose; _news = ""; _alone = false; }
+    public void OpenSolo()
+    {
+        if (_solo == null) { _solo = new Lobby(Self, true); _solo.Use(Lobby.Preset.Teams); }
+        _solo.Rename(Self);
+        _alone = true; _news = ""; _page = Page.Lobby;
+    }
+    /// <summary>For tests: sides such as 0011.</summary>
+    public void StartSolo(string sides)
+    {
+        _solo!.Use(Lobby.Preset.FreeForAll);
+        for (int i = 0; i < 4; i++) if (i >= sides.Length) _solo.NextKind(i); else while (_solo.Seats[i].Side != sides[i] - '0') _solo.NextSide(i);
+        StartSolo();
+    }
+    void StartSolo() { _page = Page.None; m.Start(false, _solo!.Make(m.Seed, DateTime.Now, "")); }
     /// <summary>For pictures.</summary>
-    public void Show(string page) { Open(); if (page == "join") Join(); if (page == "host") Host(); }
+    public void Show(string page) { Open(); if (page == "join") Join(); if (page is "host" or "invite") { Host(); Session!.Change(l => { l.Use(Lobby.Preset.AgainstAi); l.NextDamage(0); }); } if (page == "invite") Invite(); if (page == "solo") OpenSolo(); }
     /// <summary>After a match: the lobby, or what is left of it.</summary>
     public void ShowSession()
     {
-        _page = Page.Session;
+        _page = Page.Lobby; _alone = false;
         if (Session is not { Phase: not Phase.Closed }) { string why = Session?.Reason ?? ""; Leave(); Open(); _news = why; }
     }
 
@@ -52,8 +67,10 @@ public sealed class NetMenu(Main m)
         switch (_page)
         {
             case Page.Choose: _page = Page.None; break;
-            case Page.Session: Leave(); Open(); break;
-            case Page.Port when Session != null: _page = Page.Session; break;
+            case Page.Lobby when _alone: _page = Page.None; break;
+            case Page.Lobby: Leave(); Open(); break;
+            case Page.Invite: _page = Page.Lobby; break;
+            case Page.Port when Session != null: _page = Page.Invite; break;
             default: Open(); break;
         }
     }
@@ -68,8 +85,8 @@ public sealed class NetMenu(Main m)
         catch (SocketException) { _news = $"Port {Port} is in use. Choose another one."; _portText = Port.ToString(); _page = Page.Port; return; }
         _mine = Lan.Mine();
         var (name, port) = (Self.Name.Length > 0 ? Self.Name : "Player", Port);
-        _beacon = new Lan.Beacon(() => new(name, Main.Version, Sim.MatchLog.Rules, port, Session?.Phase == Phase.Waiting));
-        _page = Page.Session;
+        _beacon = new Lan.Beacon(() => new(name, Main.Version, Sim.MatchLog.Rules, port, Session is { Phase: Phase.Lobby, Lobby: { } l } && l.Seats.Any(x => x.Kind == SeatKind.Open), Session?.Lobby?.Taken ?? 0, Session?.Lobby?.Seats.Length ?? 0));
+        _page = Page.Lobby;
     }
 
     void Join() { _page = Page.Join; _news = ""; Scan(); }
@@ -81,7 +98,7 @@ public sealed class NetMenu(Main m)
         m.SaveSettings();
         _news = "";
         Watch(Session.Join(Self, address));
-        _page = Page.Session;
+        _page = Page.Lobby;
     }
 
     void Watch(Session s) { Session?.Dispose(); Session = s; s.Noted += m.Noted; }
@@ -95,14 +112,11 @@ public sealed class NetMenu(Main m)
         Session.Poll();
         if (Session.TakeStart() is { } start)
         {
-            var (a, b) = Session.IsHost ? (Session.Me, Session.Other!) : (Session.Other!, Session.Me);
-            Names = a.Name == b.Name ? [a.Name + " 1", b.Name + " 2"] : [a.Name, b.Name];
-            Platforms = [a.Platform, b.Platform];
             _page = Page.None;
             m.HelpOpen = false;
-            m.Start(false, start);
+            m.Start(false, start, true);
         }
-        else if (Session.Phase == Phase.Closed && !m.Playing && _page == Page.Session) { string why = Session.Reason ?? "Connection lost"; bool joined = !Session.IsHost; Leave(); if (joined) _page = Page.Join; else Open(); _news = why; }
+        else if (Session.Phase == Phase.Closed && !m.Playing && _page is Page.Lobby or Page.Invite && !_alone) { string why = Session.Reason ?? "Connection lost"; bool joined = !Session.IsHost; Leave(); if (joined) _page = Page.Join; else Open(); _news = why; }
     }
 
     // ---------------------------------------------------------------- the router
@@ -196,12 +210,12 @@ public sealed class NetMenu(Main m)
         switch (_page)
         {
             case Page.Choose:
-                ui.Text(l, 120, "MULTIPLAYER, one against one", Pal.LCyan);
+                ui.Text(l, 120, "MULTIPLAYER, two to four players", Pal.LCyan);
                 ui.Text(l, 141, $"Your name: {(Name.Length > 0 ? Name : "Player")}", Pal.White);
                 if (ui.Button(new(cx + 88, 136, 70, 16), "CHANGE")) _page = Page.Name;
                 if (ui.Button(new(cx - 80, 164, 160, 22), "HOST A GAME", colour: Pal.LCyan)) Host();
                 if (ui.Button(new(cx - 80, 192, 160, 22), "JOIN A GAME", colour: Pal.LCyan)) Join();
-                ui.Text(l, 226, "One of you hosts, the other joins. Controllers can\nplay against mouse and keyboard. There is no slow-mo;\npausing stops the match for both.\n\nBoth computers save the match log: names, systems,\ncontrols and every order.", Pal.Grey);
+                ui.Text(l, 226, "One of you hosts, the others join. Teams, free-for-all\nor together against the AI. Controllers can play\nagainst mouse and keyboard. There is no slow-mo.\n\nEvery computer saves the match log: names, systems,\ncontrols and every order.", Pal.Grey);
                 News(ui, 288);
                 if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) Back();
                 break;
@@ -219,7 +233,8 @@ public sealed class NetMenu(Main m)
                 else if (ui.Button(new(cx + 5, 308, 80, 18), "BACK")) Back();
                 break;
             case Page.Join: DrawJoin(ui, cx, l); break;
-            case Page.Session: DrawSession(ui, cx, l); break;
+            case Page.Lobby: DrawLobby(ui, cx); break;
+            case Page.Invite: DrawInvite(ui, cx, l); break;
         }
     }
 
@@ -234,7 +249,7 @@ public sealed class NetMenu(Main m)
         foreach (var f in _found.Take(3))
         {
             bool fits = f.Fits(Main.Version);
-            if (ui.Button(new(l, y, 316, 15), $"{f.Name,-12}  {f.Address,-21} {(!fits ? "version " + Trim(f.Version, 8) : f.Open ? "open" : "full")}", fits && f.Open, tip: fits ? null : "Both players need the same version")) { Connect(f.Address); return; }
+            if (ui.Button(new(l, y, 316, 15), $"{f.Name,-12}  {f.Address,-21} {(!fits ? "version " + Trim(f.Version, 8) : f.Open ? $"{f.Taken} of {f.Seats}" : "full")}", fits && f.Open, tip: fits ? null : "All players need the same version")) { Connect(f.Address); return; }
             y += 17;
         }
         ui.Text(l, 192, "OR ENTER AN ADDRESS (Ctrl+V pastes)", Pal.LCyan);
@@ -247,32 +262,84 @@ public sealed class NetMenu(Main m)
         if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) Back();
     }
 
-    void DrawSession(Ui ui, float cx, float l)
+    void Invite() { _mine = Lan.Mine(); _page = Page.Invite; }
+
+    /// <summary>How others get in.</summary>
+    void DrawInvite(Ui ui, float cx, float l)
     {
         if (Session is not { } s) return;
-        if (s.Phase == Phase.Connecting) { ui.Text(l, 120, "CONNECTING...", Pal.LCyan); if (ui.Button(new(cx - 40, 308, 80, 18), "CANCEL")) Back(); return; }
-        if (s.Phase == Phase.Waiting)
+        ui.Text(l, 120, "HOW OTHERS JOIN", Pal.LCyan);
+        string tail = s.Port == Session.DefaultPort ? "" : $":{s.Port}";
+        ui.Text(l, 136, "Same network: they find this game with SCAN, or enter\n" + (_mine.Count == 0 ? "this computer's address." : "  " + string.Join("  or  ", _mine.Take(2).Select(a => a + tail))), Pal.White);
+        if (_beacon is { Works: false }) ui.Text(l, 157, "SCAN will not find it: its port is in use.", Pal.Yellow);
+        ui.Text(l, 174, $"Over the internet: port {s.Port} (TCP) must lead to this\ncomputer. Forward it in your router, or try this:", Pal.White);
+        if (ui.Button(new(l, 196, 150, 16), "OPEN THE PORT FOR ME", _router == null && !_routerOpen, tip: "Asks your router to forward the port while you host (UPnP)")) OpenRouter();
+        bool alone = s.Lobby!.Humans < 2;
+        if (ui.Button(new(l + 156, 196, 90, 16), "CHANGE PORT", alone, tip: alone ? null : "Not while others are here")) { _portText = Port.ToString(); _news = ""; _page = Page.Port; }
+        ui.Text(l, 218, Ui.Wrap(_routerNews, 53), _routerOpen ? Pal.LGreen : Pal.Yellow);
+        ui.Text(l, 250, "If asked, allow GunGrid through the firewall.", Pal.Grey);
+        if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) Back();
+    }
+
+    /// <summary>Who plays, on which side. The host and a player against the AI can change everything, a guest only the own colour.</summary>
+    void DrawLobby(Ui ui, float cx)
+    {
+        var s = _alone ? null : Session;
+        ui.Panel(new(cx - 200, 112, 400, 222)); float l = cx - 190;
+        if (!_alone && s == null) return;
+        if (s?.Phase == Phase.Connecting) { ui.Text(l, 120, "CONNECTING...", Pal.LCyan); if (ui.Button(new(cx - 40, 308, 80, 18), "CANCEL")) Back(); return; }
+        if ((_alone ? _solo : s!.Lobby) is not { } lobby) return;
+        bool boss = _alone || s!.IsHost; int me = lobby.SeatOf(s?.Id ?? 0);
+        void Do(Action<Lobby> how) { if (_alone) how(lobby); else s!.Change(how); }
+
+        ui.Text(l, 119, _alone ? "MATCH AGAINST THE AI" : "LOBBY", Pal.LCyan);
+        if (s != null && lobby.Humans > 1) ui.Text(cx + 142, 119, $"{s.Ping * 1000,5:0} ms", Pal.Grey);
+        if (boss)
         {
-            ui.Text(l, 120, "WAITING FOR A PLAYER" + new string('.', (int)(Time.GetTicksMsec() / 500 % 4)), Pal.LCyan);
-            if (s.Reason != null) ui.Text(l, 131, s.Reason, Pal.Yellow);
-            string tail = s.Port == Session.DefaultPort ? "" : $":{s.Port}";
-            ui.Text(l, 146, "Same network: the other player finds this game with\nSCAN, or enters " + (_mine.Count == 0 ? "this computer's address." : "\n  " + string.Join("  or  ", _mine.Take(2).Select(a => a + tail))), Pal.White);
-            if (_beacon is { Works: false }) ui.Text(l, 175, "SCAN will not find it: its port is in use.", Pal.Yellow);
-            ui.Text(l, 188, $"Over the internet: port {s.Port} (TCP) must lead to this\ncomputer. Forward it in your router, or try this:", Pal.White);
-            if (ui.Button(new(l, 210, 150, 16), "OPEN THE PORT FOR ME", _router == null && !_routerOpen, tip: "Asks your router to forward the port while you host (UPnP)")) OpenRouter();
-            if (ui.Button(new(l + 156, 210, 90, 16), "CHANGE PORT")) { _portText = Port.ToString(); _news = ""; _page = Page.Port; }
-            ui.Text(l, 232, Ui.Wrap(_routerNews, 53), _routerOpen ? Pal.LGreen : Pal.Yellow);
-            ui.Text(l, 264, "If asked, allow GunGrid through the firewall.", Pal.Grey);
-            if (ui.Button(new(cx - 40, 308, 80, 18), "CANCEL")) Back();
-            return;
+            float x = l;
+            void Set(string label, float w, Lobby.Preset p, string tip) { if (ui.Button(new(x, 130, w, 16), label, lobby.Can(p), tip: lobby.Can(p) ? tip : "Too many people for this")) Do(b => b.Use(p)); x += w + 3; }
+            Set("1 V 1", 46, Lobby.Preset.Duel, "One against one on the small map"); Set("2 V 2", 46, Lobby.Preset.Teams, "Two teams of two");
+            Set("FREE-FOR-ALL", 82, Lobby.Preset.FreeForAll, "Everybody against everybody"); Set("PEOPLE V AI", 76, Lobby.Preset.AgainstAi, _alone ? "You alone against three" : "All people on one side");
+            bool small = lobby.Map == Sim.Map.Small; string other = small ? Sim.Map.Large : Sim.Map.Small;
+            if (ui.Button(new(cx + 78, 130, 112, 16), "MAP: " + lobby.Map, lobby.Humans <= Lobby.Room(other), tip: $"The map, with {lobby.Seats.Length} seats. Press for {other} with {Lobby.Room(other)}.")) Do(b => b.SetMap(other));
         }
-        ui.Text(l, 120, "LOBBY", Pal.LCyan); ui.Text(cx + 90, 120, $"{s.Ping * 1000,6:0} ms", Pal.Grey);
-        void Row(float y, Player p, bool ready, string who) { ui.Text(l, y, $"{p.Name,-13}{who,-7}{p.Platform,-18}", Pal.White); ui.Text(cx + 100, y, ready ? "READY" : "not yet", ready ? Pal.LGreen : Pal.Grey); }
-        Row(140, s.Me, s.Ready, "(you)"); if (s.Other != null) Row(154, s.Other, s.OtherReady, "");
-        ui.Text(l, 180, "Map   Ceres Cut\nHero  Standard, abilities rolled per match", Pal.Grey);
-        ui.Text(l, 210, "Both computers save the match log: names, systems,\ncontrols, every order. A player who shares play data\nalso shares the other's.", Pal.Grey);
-        if (s.Stopped != null) ui.Text(l, 240, Ui.Wrap($"The last match was stopped: {s.Stopped}", 53), Pal.Yellow);
-        if (ui.Button(new(cx - 80, 264, 160, 22), "READY", on: s.Ready, colour: Pal.LGreen, tip: "The match starts when both are ready")) s.SetReady(!s.Ready);
-        if (ui.Button(new(cx - 40, 308, 80, 18), "LEAVE")) Back();
+        else ui.Text(l, 134, $"Map  {lobby.Map}", Pal.White);
+
+        bool colours = lobby.Seats.Count(p => p.Kind != SeatKind.Closed) > 2;
+        ui.Text(l + 2, 152, "PLAYER", Pal.Grey); ui.Text(l + 126, 152, "SIDE", Pal.Grey); if (colours) ui.Text(l + 176, 152, "COLOUR", Pal.Grey); ui.Text(l + 238, 152, "DAMAGE", Pal.Grey);
+        for (int i = 0; i < lobby.Seats.Length; i++)
+        {
+            int seat = i; var p = lobby.Seats[i]; float y = 163 + i * 20; bool human = p.Kind == SeatKind.Human, on = human || p.Kind == SeatKind.Ai;
+            if (human)
+            {
+                ui.Text(l + 2, y + 5, $"{p.Name}{(seat == me ? " (you)" : "")}", colours ? Pal.Player(p.Colour) : Pal.White);
+                var name = new Rect2(l, y, 116, 16); if (ui.Over(name)) ui.Tip($"{p.Platform}{(p.Id == 0 && !_alone ? ", the host" : "")}");
+            }
+            else if (boss) { if (ui.Button(new(l, y, 116, 16), p.Kind.ToString().ToUpperInvariant(), colour: p.Kind == SeatKind.Ai ? colours ? Pal.Player(p.Colour) : Pal.White : Pal.Grey, tip: _alone ? "The AI, or nobody" : "Open to people, the AI, or closed")) Do(b => b.NextKind(seat)); }
+            else ui.Text(l + 2, y + 5, p.Kind.ToString().ToUpperInvariant(), p.Kind == SeatKind.Ai && colours ? Pal.Player(p.Colour) : Pal.Grey);
+            if (p.Kind == SeatKind.Closed) continue;
+            string side = ((char)('A' + p.Side)).ToString(), colour = Lobby.Colours[p.Colour], damage = $"x{p.Damage:0.##}";
+            if (boss) { if (ui.Button(new(l + 122, y, 44, 16), side, tip: "Players with the same letter are on one side. They see what their team mates see.")) Do(b => b.NextSide(seat)); } else ui.Text(l + 141, y + 5, side, Pal.White);
+            if (colours)
+            {
+                if (boss || seat == me) { if (ui.Button(new(l + 172, y, 54, 16), colour, colour: Pal.Player(p.Colour), tip: "The same on every screen")) { if (_alone) lobby.NextColour(seat, true); else if (seat == me) s!.NextColour(); else Do(b => b.NextColour(seat, true)); } }
+                else ui.Text(l + 176, y + 5, colour, Pal.Player(p.Colour));
+            }
+            if (boss) { if (ui.Button(new(l + 232, y, 48, 16), damage, on: p.Damage > 1, tip: "Handicap: how much more damage this player's units deal. Everybody sees it. For somebody who plays alone against two, try x1.5 or x2.")) Do(b => b.NextDamage(seat)); }
+            else ui.Text(l + 238, y + 5, damage, p.Damage > 1 ? Pal.Yellow : Pal.White);
+            if (human && !_alone) ui.Text(l + 290, y + 5, p.Ready ? "READY" : "not yet", p.Ready ? Pal.LGreen : Pal.Grey);
+            if (on && human && boss && seat != me && ui.Button(new(l + 362, y, 18, 16), "X", tip: $"Send {p.Name} away")) { s!.Kick(seat); return; }
+        }
+
+        float under = 163 + lobby.Seats.Length * 20 + 3;
+        string? missing = lobby.Missing;
+        string line = s?.Stopped != null ? $"The last match was stopped: {s.Stopped}" : missing != null && lobby.Humans == lobby.Seats.Length ? missing : s?.Reason ?? missing ?? "";
+        if (line.Length > 0) ui.Text(l, under, Ui.Wrap(line, 63), Pal.Yellow);
+        if (s != null && boss && lobby.Seats.Any(p => p.Kind == SeatKind.Open)) ui.Text(l, 268, _mine.Count == 0 ? "Others join with SCAN or your address." : $"Others join with SCAN or at {_mine[0]}{(s.Port == Session.DefaultPort ? "" : $":{s.Port}")}", Pal.White);
+        if (s != null) ui.Text(l, 279, "Every computer saves the match log: names, systems, orders.\nWho shares play data shares it for everybody in the match.", Pal.Grey);
+        if (_alone) { if (ui.Button(new(cx - 80, 280, 160, 22), "START", missing == null, colour: Pal.LGreen, tip: missing)) { StartSolo(); return; } }
+        else if (ui.Button(new(cx - 60, 303, 120, 22), "READY", on: s!.Ready, colour: Pal.LGreen, tip: "The match starts when everybody is ready and no seat is open")) s.SetReady(!s.Ready);
+        if (ui.Button(new(_alone ? cx - 40 : l, 308, 80, 18), _alone ? "BACK" : "LEAVE")) { Back(); return; }
+        if (s != null && boss && ui.Button(new(cx + 90, 308, 100, 18), "HOW TO JOIN", tip: "Addresses, port and router")) Invite();
     }
 }

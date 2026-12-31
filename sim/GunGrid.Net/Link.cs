@@ -8,13 +8,10 @@ using GunGrid.Sim;
 
 namespace GunGrid.Net;
 
-public enum MsgKind { Hello, Welcome, Refuse, Ready, Start, Order, Note, Pause, Turn, Ack, Sum, Bye, Ping, Pong }
+public enum MsgKind { Hello, Welcome, Refuse, Ready, Start, Order, Note, Pause, Turn, Ack, Sum, Bye, Ping, Pong, Lobby, Colour }
 
 /// <summary>Who is playing: a free name, the game's version and the system it runs on.</summary>
 public sealed record Player(string Name, string Version, string Platform);
-
-/// <summary>What both sides need to begin the same match.</summary>
-public sealed record MatchStart(ulong Seed, DateTime When, string Connection);
 
 /// <summary>Everything that happens on one tick. End stops the match without a winner and says why.</summary>
 public sealed record Turn(int Tick, Command[]? Orders = null, MatchNote[]? Notes = null, string? End = null);
@@ -28,6 +25,9 @@ public sealed record Msg(MsgKind Kind)
     public string? Text { get; init; }
     public bool On { get; init; }
     public MatchStart? Start { get; init; }
+    public LobbyState? Lobby { get; init; }
+    /// <summary>The id of whoever receives a lobby.</summary>
+    public int You { get; init; }
     public Command? Order { get; init; }
     public MatchNote? Note { get; init; }
     public Turn? Turn { get; init; }

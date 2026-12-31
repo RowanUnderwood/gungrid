@@ -305,7 +305,12 @@ public sealed partial class World
                 CheckSides();
                 break;
 
-            case CommandType.Leave: t.Human = false; break;
+            case CommandType.Leave:
+                if (Winner >= 0 || !t.Human) break;
+                t.Human = false;
+                Events.Add(new(EventType.PlayerLeft, default, default, 0, c.Team, Text: c.Text));
+                CheckSides(); // nobody may be left who has not given up
+                break;
 
             case CommandType.Rally:
                 foreach (var e in Mine(c, e => e.IsBuilding)) e.Rally = pos;

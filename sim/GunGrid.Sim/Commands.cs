@@ -40,6 +40,6 @@ public sealed class Command
 }
 
 /// <summary>Something that happened this tick, for graphics and sound only.</summary>
-public enum EventType { Shot, Hit, Explosion, Chain, Death, Built, Produced, Chest, Pickup, Deposit, Message, Crit, PlayerOut, Signal }
-/// <remarks>Signal: Id is the Signal, A the place; only for the side of Team. Chain: Id is the unit the arc leaves, Parent the one it strikes. Explosion: Id is the unit hit directly, or 0.</remarks>
+public enum EventType { Shot, Hit, Explosion, Chain, Death, Built, Produced, Chest, Pickup, Deposit, Message, Crit, PlayerOut, Signal, PlayerLeft }
+/// <remarks>PlayerLeft: the AI goes on for Team, Text says why. Signal: Id is the Signal, A the place; only for the side of Team. Chain: Id is the unit the arc leaves, Parent the one it strikes. Explosion: Id is the unit hit directly, or 0.</remarks>
 public readonly record struct SimEvent(EventType Type, Vector2 A, Vector2 B, int Id = 0, int Team = -1, DamageType Damage = 0, string? Text = null, int Parent = 0);

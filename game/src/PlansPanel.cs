@@ -3,7 +3,7 @@ using GunGrid.Sim;
 
 namespace GunGrid.Game;
 
-/// <summary>After a match: every version of every design that either side fielded, and what it achieved.</summary>
+/// <summary>After a match: every version of every design that was fielded, and what it achieved.</summary>
 public sealed class PlansPanel(Main m)
 {
     public bool IsOpen { get; private set; }
@@ -12,9 +12,9 @@ public sealed class PlansPanel(Main m)
     int _pick, _scroll;
 
     /// <summary>Starts with the opponent: those are the plans to learn from.</summary>
-    public void Open() { IsOpen = true; m.ShopOpen = false; Show(1 - m.Me); }
+    public void Open() { IsOpen = true; m.ShopOpen = false; Show(m.W.Teams.FirstOrDefault(t => !m.W.Allied(t.Index, m.Me))?.Index ?? m.Me); }
     public void Close() => IsOpen = false;
-    public void Flip() => Show(1 - Side);
+    public void Flip() => Show((Side + 1) % m.W.Teams.Length);
     void Show(int side) { Side = side; _pick = _scroll = 0; }
 
     List<Plan> List() => [.. m.W.Teams[Side].Plans.Where(p => p.Tally.Built > 0).OrderByDescending(p => p.Tally.Damage)];
@@ -25,9 +25,14 @@ public sealed class PlansPanel(Main m)
         var panel = new Rect2(4, 15, ui.Size.X - 8, ui.Size.Y - 15 - 79);
         ui.Panel(panel, Pal.LCyan);
         float x = panel.Position.X + 6, y = panel.Position.Y + 4;
-        if (ui.Button(new(x, y, 80, 13), "YOUR PLANS", on: Side == m.Me, colour: Pal.Team(m.Me))) Show(m.Me);
-        if (ui.Button(new(x + 82, y, 80, 13), "ENEMY PLANS", on: Side != m.Me, colour: Pal.Team(1 - m.Me))) Show(1 - m.Me);
-        ui.Text(x + 170, y + 3, "Every version that was fielded, most damage first", Pal.Grey);
+        float after = 0;
+        foreach (var t in m.W.Teams.OrderBy(t => t.Index == m.Me ? 0 : 1))
+        {
+            string label = m.Many ? m.Names[t.Index] : t.Index == m.Me ? "YOUR PLANS" : "ENEMY PLANS";
+            if (ui.Button(new(x + after, y, 80, 13), label, on: Side == t.Index, colour: Pal.Team(t.Index))) Show(t.Index);
+            after += 82;
+        }
+        if (!m.Many) ui.Text(x + 170, y + 3, "Every version that was fielded, most damage first", Pal.Grey);
         if (ui.Button(new(panel.End.X - 16, y, 13, 13), "X", tip: "Back to the result (Esc)")) { Close(); return; }
 
         var list = List();

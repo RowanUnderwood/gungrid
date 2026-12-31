@@ -8,7 +8,7 @@ using GunGrid.Sim;
 namespace GunGrid.Net;
 
 /// <summary>A game found on the local network. Fits: same version and rules as this one.</summary>
-public sealed record Found(string Name, string Version, string Rules, int Port, bool Open)
+public sealed record Found(string Name, string Version, string Rules, int Port, bool Open, int Taken = 0, int Seats = 0)
 {
     public string Address { get; init; } = "";
     public bool Fits(string version) => Version == version && Rules == MatchLog.Rules;

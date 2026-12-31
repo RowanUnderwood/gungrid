@@ -24,6 +24,9 @@ public sealed class Hud(Main m)
         if (_log.Count > 5) _log.RemoveAt(0);
     }
 
+    /// <summary>For tests: whether a recent message begins like this.</summary>
+    public bool Said(string start) => _log.Any(l => l.text.StartsWith(start));
+
     public void Hotkey(Key k)
     {
         if (_cmds.FirstOrDefault(c => c.Key == k) is not { } c) return;
@@ -135,6 +138,9 @@ public sealed class Hud(Main m)
         return p.X < 0 || p.Y < 0 || p.X >= m.W.Map.Size || p.Y >= m.W.Map.Size ? null : p;
     }
 
+    /// <summary>The minimap shows sides rather than players: you cyan, team mates green, enemies red.</summary>
+    public bool FriendFoe;
+
     void Minimap(Ui ui)
     {
         var map = m.W.Map; int n = map.Size;
@@ -161,15 +167,20 @@ public sealed class Hud(Main m)
         foreach (var e in m.W.Entities)
         {
             if (!m.View!.Shown(e) || e.Kind == Kind.Item) continue;
-            var c = e.Kind switch { Kind.Resource => e.IsSilicon ? Pal.LBlue : Pal.White, Kind.Chest => Pal.Yellow, Kind.Shop => Pal.LGreen, _ => Pal.Team(e.Team) };
+            // With more than two players yellow and green belong to people, so chests and shops are hollow squares then.
+            if (m.Many && (e.Kind is Kind.Chest or Kind.Shop)) { ui.Box(new((ToMini(e.Pos) - new Vector2(1.5f, 1.5f)).Floor(), new(3, 3)), e.Kind == Kind.Chest ? Pal.White : Pal.LMagenta); continue; }
+            var c = e.Kind switch { Kind.Resource => e.IsSilicon ? Pal.LBlue : Pal.White, Kind.Chest => Pal.Yellow, Kind.Shop => Pal.LGreen, _ => m.Many && FriendFoe ? Pal.Side(e.Team) : Pal.Team(e.Team) };
             float s = e.IsBuilding ? 3 : 2;
-            ui.Fill(new((ToMini(e.Pos) - Vector2.One * s / 2).Floor(), new(s, s)), c);
+            var corner = (ToMini(e.Pos) - Vector2.One * s / 2).Floor();
+            ui.Fill(new(corner, new(s, s)), c);
+            if (m.Many && !FriendFoe && e.IsBuilding && e.Team < World.Neutral && e.Team != m.Me && m.W.Allied(e.Team, m.Me)) ui.Fill(new(corner + Vector2.One, Vector2.One), Pal.White);
         }
         foreach (var (at, until, c) in m.Alarms)
         {
             ulong now = Time.GetTicksMsec();
             if (until > now && now / 250 % 2 == 0) { float r = 3 + (until - now) / 1500f; var p = ToMini(at).Floor(); ui.Box(new(p.X - r, p.Y - r, r * 2 + 1, r * 2 + 1), c); }
         }
+        if (m.Many && ui.Button(new(2, _size.Y - 13, 11, 11), "F", on: FriendFoe, tip: "Minimap colours: players, or friend and foe")) { FriendFoe = !FriendFoe; m.SaveSettings(); }
         var f = ToMini(m.View!.Focus); float hh = m.View.ViewHeight * k * 0.5f * 2 / MathF.Sqrt(2) , hw = m.View.ViewHeight * _size.X / _size.Y * k / MathF.Sqrt(2);
         ui.Box(new(f.X - hw, f.Y - hh / 1f, hw * 2, hh * 2), Pal.White);
     }
