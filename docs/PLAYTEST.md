@@ -45,7 +45,8 @@ Not judged by a person: how sneaking feels, the size of the ambush bonus, the di
 ## Multiplayer pass, 30 December 2026
 - Matches recorded on Linux x64 replay exactly on Windows x64, Windows ARM64 and Linux ARM64. Sine, arctangent and powers had to be replaced for it, so logs from before no longer replay. The 300 seeds: wins by side 145 : 148, median 10.5 minutes, as before.
 - Two copies of the game on one computer play, pause, surrender and start again (`tools/nettest.sh`).
-- Not tried yet: two real computers, the internet, opening the port through a router, how lag feels, controller against mouse between people.
+- Not tried yet: how lag feels, controller against mouse between people.
+- 31 December: a match through the router and back works (`ROUTER=1 bash tools/nettest.sh`, 7 to 10 ms), and so does one over the internet with the guest on a phone hotspot. The test found that the game could quit before it had closed the port, because it searched for the router again first.
 
 ## Defence pass, 31 December 2026
 From the first match between two people (seed 49958, 30 minutes): armies were lured off in pieces, and buildings fell unnoticed. Neither player had used HOLD, and "under attack" was shown only with a controller.

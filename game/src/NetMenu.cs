@@ -20,7 +20,7 @@ public sealed class NetMenu(Main m)
     Lan.Beacon? _beacon;
     Task<List<Found>>? _scan; List<Found> _found = []; bool _scanned;
     List<string> _mine = [];
-    Task<(bool ok, string text)>? _router; string _routerNews = ""; bool _routerOpen; int _routerPort;
+    Task<(bool open, string news, Upnp? router)>? _router; Upnp? _gateway; Task? _closing; string _routerNews = ""; bool _routerOpen; int _routerPort;
 
     /// <summary>Both names and systems, host first, for the running match.</summary>
     public string[] Names = ["Player", "Player"], Platforms = ["", ""];
@@ -90,7 +90,7 @@ public sealed class NetMenu(Main m)
     public void Process()
     {
         if (_scan is { IsCompleted: true }) { _found = _scan.IsCompletedSuccessfully ? _scan.Result : []; _scan = null; _scanned = true; }
-        if (_router is { IsCompleted: true }) { (_routerOpen, _routerNews) = _router.IsCompletedSuccessfully ? _router.Result : (false, "The router did not answer. See the README for doing it by hand."); _router = null; if (_routerOpen) _routerPort = Port; }
+        if (_router is { IsCompleted: true }) { (_routerOpen, _routerNews, _gateway) = _router.IsCompletedSuccessfully ? _router.Result : (false, "The router did not answer. See the README for doing it by hand.", null); _router = null; }
         if (Session == null) return;
         Session.Poll();
         if (Session.TakeStart() is { } start)
@@ -110,26 +110,31 @@ public sealed class NetMenu(Main m)
     /// <summary>Asks the router to forward the port (UPnP). Many allow it; it takes a few seconds, so it runs beside the game.</summary>
     void OpenRouter()
     {
-        int port = Port;
+        int port = _routerPort = Port;
         _routerNews = "Asking the router...";
-        _router = Task.Run(() =>
+        _router = Task.Run<(bool, string, Upnp?)>(() =>
         {
             const string byHand = " Forward the port by hand, see the README.";
-            using var u = new Upnp();
-            if (u.Discover(2500) != (int)Upnp.UpnpResult.Success || u.GetGateway() is not { } g || !g.IsValidGateway()) return (false, "The router does not offer this." + byHand);
+            var u = new Upnp();
+            if (u.Discover(2500) != (int)Upnp.UpnpResult.Success || u.GetGateway() is not { } g || !g.IsValidGateway()) return (false, "The router does not offer this." + byHand, null);
             string outside = u.QueryExternalAddress();
-            if (System.Net.IPAddress.TryParse(outside, out var ip) && Lan.IsLocal(ip)) return (false, "Your provider shares one address between customers, so nobody can reach you. Let the other player host.");
-            if (u.AddPortMapping(port, 0, "GunGrid", "TCP") != (int)Upnp.UpnpResult.Success) return (false, "The router refused." + byHand);
-            return (true, outside.Length > 0 ? $"Port open. Give this address: {outside}{(port == Session.DefaultPort ? "" : $":{port}")}" : "Port open. Look up your internet address and pass it on.");
+            if (System.Net.IPAddress.TryParse(outside, out var ip) && Lan.IsLocal(ip)) return (false, "Your provider shares one address between customers, so nobody can reach you. Let the other player host.", null);
+            if (u.AddPortMapping(port, 0, "GunGrid", "TCP") != (int)Upnp.UpnpResult.Success) return (false, "The router refused." + byHand, null);
+            return (true, outside.Length > 0 ? $"Port open. Give this address: {outside}{(port == Session.DefaultPort ? "" : $":{port}")}" : "Port open. Look up your internet address and pass it on.", u);
         });
     }
 
+    /// <summary>For the test: the address from the router's answer, or null while there is none.</summary>
+    public string? OutsideAddress => _routerOpen && _routerNews.Split("address: ") is [_, var a] ? a : null;
+    public bool RouterRefused => _router == null && !_routerOpen && _routerNews.Length > 0;
+
+    /// <summary>Uses the router found when the port was opened. Searching again takes seconds, and the program ended before that was done.</summary>
     void CloseRouter(bool wait = false)
     {
-        if (!_routerOpen) return;
-        _routerOpen = false; int port = _routerPort;
-        var t = Task.Run(() => { using var u = new Upnp(); if (u.Discover(1000) == (int)Upnp.UpnpResult.Success) u.DeletePortMapping(port, "TCP"); });
-        if (wait) t.Wait(2000);
+        int port = _routerPort;
+        if (_router is { } asking) { _router = null; _closing = asking.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.router?.DeletePortMapping(port, "TCP"); }); } // left while it was still asking
+        else if (_routerOpen && _gateway is { } g) { _routerOpen = false; _gateway = null; _closing = Task.Run(() => g.DeletePortMapping(port, "TCP")); }
+        if (wait) _closing?.Wait(8000); // also when it was started just before
     }
 
     // ---------------------------------------------------------------- typing

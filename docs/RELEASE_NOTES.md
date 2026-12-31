@@ -8,6 +8,10 @@ Prototype for playtesting. **Both players of a multiplayer match need the same v
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
 
+New in 0.1.4:
+- *Open the port for me* now closes the port again when you quit right after hosting. Before, it could stay open on the router. If you used it in an older version, look for a leftover "GunGrid" rule for port 7780 in your router and remove it.
+- From 0.1.3, *Check for updates* installs this version. From older versions, install it by hand.
+
 New in 0.1.3:
 - *Check for updates* in the main menu: the game downloads the newest version, puts it in place and restarts. This version still has to be installed by hand.
 

@@ -170,13 +170,22 @@ public sealed partial class Main
         {
             foreach (var _ in Push("HOST A GAME")) yield return 0;
             yield return 0; Check("waits for a player", Net.Session?.Phase == Phase.Waiting); Snap("waiting");
+            if (_args.TryGetValue("router", out var tell)) // the guest reads the address from this file
+            {
+                foreach (var _ in Push("OPEN THE PORT FOR ME")) yield return 0;
+                foreach (var _ in Until(() => Net.OutsideAddress != null || Net.RouterRefused)) yield return 0;
+                Check("the router opens the port", Net.OutsideAddress != null);
+                if (Net.OutsideAddress == null) { Finish(); yield break; }
+                File.WriteAllText(tell + ".new", Net.OutsideAddress); File.Move(tell + ".new", tell, true);
+                foreach (var _ in Until(() => Net.Session?.Phase == Phase.Lobby, 60)) yield return 0;
+            }
         }
         else
         {
             foreach (var _ in Push("JOIN A GAME")) yield return 0;
-            Net.Address = "";
-            foreach (char c in $"127.0.0.1:{_args["port"]}") foreach (var _ in Push(c.ToString())) yield return 0;
-            Check("the controller types an address", Net.Address == $"127.0.0.1:{_args["port"]}"); Snap("join");
+            Net.Address = ""; string to = _args.GetValueOrDefault("address", $"127.0.0.1:{_args["port"]}");
+            foreach (char c in to) foreach (var _ in Push(c.ToString())) yield return 0;
+            Check("the controller types an address", Net.Address == to); Snap("join");
             foreach (var _ in Push("JOIN")) yield return 0;
         }
         foreach (var _ in Until(() => Net.Session?.Phase == Phase.Lobby)) yield return 0;
@@ -233,7 +242,7 @@ public sealed partial class Main
         if (!host) { Paused = true; yield return 0; foreach (var _ in Push("LEAVE")) yield return 0; Check("leaving goes to the menu", !Playing); }
         else { foreach (var _ in Until(() => Over)) yield return 0; Check("the host hears of it", _cut == "Bob left"); yield return 0; Snap("cut"); foreach (var _ in Push("AGAIN")) yield return 0; yield return 0; Check("and waits for the next player", !Playing && Net.Session?.Phase == Phase.Waiting); }
         Finish();
-        void Finish() { GD.Print(bad == 0 ? $"NET TEST PASSED ({_args["role"]})" : $"NET TEST FAILED ({_args["role"]}): {bad}"); Net.Leave(); EndLog(); GetTree().Quit(); }
+        void Finish() { GD.Print(bad == 0 ? $"NET TEST PASSED ({_args["role"]})" : $"NET TEST FAILED ({_args["role"]}): {bad}"); Net.Leave(true); EndLog(); GetTree().Quit(); }
     }
 
     /// <summary>--scene=update --feed=ADDRESS: updates through the menu and restarts as --scene=updated. tools/updatetest.py checks the outcome.</summary>

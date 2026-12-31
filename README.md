@@ -88,6 +88,7 @@ python tools/playtest/client.py 1                                               
 python tools/shots.py name --scene=game --seconds=120 --autoplay                    # screenshot + palette check
 "$GODOT" --path game -- --scene=ui                                                  # interface test
 bash tools/nettest.sh 60                                                            # multiplayer match between two copies of the game
+ROUTER=1 bash tools/nettest.sh 60                                                   # the same through your router and its public address
 python tools/updatetest.py UNPACKED_GAME PACKAGE                                     # update a real build through its menu
 "$GODOT" --path game -- --scene=pad                                                 # its controller part only
 ```
