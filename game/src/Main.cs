@@ -600,7 +600,7 @@ public sealed partial class Main : Node3D
     }
 
     static readonly string Help =
-        "GOAL  Destroy the enemy base.\n\n" +
+        "GOAL  Destroy the main base of every enemy.\n\n" +
         "Left click / drag  select    Double or Ctrl-click  same type\n" +
         "Right click  move, attack, gather, open, pick up, rally\n" +
         "Shift  queue orders and buildings, or add to selection\n" +
@@ -623,7 +623,7 @@ public sealed partial class Main : Node3D
     {
         string N(Btn b) => Pad.Name(b);
         string Row(string a, string b, string c, string d) => $"{a,-12}{b,-21}{c,-14}{d}\n";
-        return "GOAL  Destroy the enemy base.\n\n" +
+        return "GOAL  Destroy the main base of every enemy.\n\n" +
             Row(N(Btn.A), "select, twice: type", "Left st.", "pointer") +
             Row("Hold " + N(Btn.A), "select with a box", "Right st.", "scroll") +
             Row(N(Btn.X), "move, attack, use", N(Btn.LT) + " + stick", "zoom") +

@@ -42,7 +42,7 @@ public sealed class UpdateMenu(Main m)
                 ui.Text(l, 148, $"Version {_u.Latest} is out ({_u.Megabytes} MB).", Pal.LGreen);
                 var lines = string.Join("\n", _u.Notes.Split('\n').Select(n => Ui.Wrap(n, 53))).Split('\n');
                 ui.Text(l, 164, string.Join("\n", lines.Take(11)) + (lines.Length > 11 ? "\n..." : ""), Pal.Grey);
-                if (ui.Button(new(cx - 80, 282, 160, 20), "UPDATE AND RESTART", colour: Pal.LGreen, tip: "Your settings and match logs stay. Both players of a multiplayer match need the same version.")) _ = _u.Install();
+                if (ui.Button(new(cx - 80, 282, 160, 20), "UPDATE AND RESTART", colour: Pal.LGreen, tip: "Your settings and match logs stay. All players of a multiplayer match need the same version.")) _ = _u.Install();
                 break;
             case UpdateState.Downloading:
                 ui.Text(l, 154, $"Downloading version {_u.Latest}: {_u.Progress * 100:0}%", Pal.White);

@@ -4,7 +4,7 @@
 
 | Request | Effect |
 |---|---|
-| `{"op":"reset","seed":1,"arena":false,"bots":[1],"boost":[1,1]}` | New game. `bots` lists the teams played by the built-in AI, `boost` is a damage factor for each side. Replies with the map's known locations |
+| `{"op":"reset","seed":1,"arena":false,"sides":[0,1],"map":"Ceres Cut","bots":[1],"boost":[1,1]}` | New game. `sides` has the side of each player, so `[0,0,1,1]` is two against two; more than two players need the map `Vesta Cross`. `bots` lists the players run by the built-in AI, `boost` is a damage factor for each player. `team` in the other requests is a player. Replies with the map's known locations |
 | `{"op":"observe","team":0}` | Everything that team can see |
 | `{"op":"command","team":0,"commands":[...]}` | Queue commands for the next tick |
 | `{"op":"step","team":0,"n":30}` | Advance `n` ticks (30 per second). Returns messages shown to that team |
@@ -12,7 +12,7 @@
 | `{"op":"modules"}` | Module data |
 | `{"op":"quit"}` | Stop the server |
 
-Replies carry `"ok": true`, or `"ok": false` with `error`. `winner` is -1 while playing and 2 for a draw.
+Replies carry `"ok": true`, or `"ok": false` with `error`. `winner` is a side, -1 while playing and 8 for a draw.
 
 ## Commands
 Fields: `type`, `units` (ids), `target` (id), `x`, `y`, `arg`, `text`, `grid`, `layout`, `queue`. Types are listed in `sim/GunGrid.Sim/Commands.cs`. Invalid commands are ignored; most explain why through a message.
@@ -23,7 +23,8 @@ Fields: `type`, `units` (ids), `target` (id), `x`, `y`, `arg`, `text`, `grid`, `
 - `return`: `units` fall back to the nearest base or depot; those carrying modules take them to the main base
 - `sneak`: `units` move to `x`, `y` together without firing and wait there for the next order
 - `group`: `units` form control group `arg` (1 to 10); `target` 1 adds to it instead of replacing it. Idle members near each other help each other
-- `surrender`: the other side wins
+- `surrender`: gives up. The side has lost once every person on it has; until then the AI may play on for this player
+- `signal`: a quick message to the own side about `x`, `y`. `arg` 0 attack here, 1 help, 2 fall back, 3 on my way, 4 enemy here, 5 yes, 6 no, 7 thanks. AI team mates act on the first three
 - `resurrect`: puts the hero in the main base queue
 - `produce`: `units` factories, `arg` design id; goes to the factory that will finish first
 - `saveDesign`: `grid` 4, 6 or 8, `layout` a list of `{uid, x, y, rot}`, `arg` an existing design id to replace it

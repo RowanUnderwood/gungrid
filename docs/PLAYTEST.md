@@ -5,9 +5,9 @@ Each skirmish and multiplayer match writes two files to `playtests/`, updated ev
 - **`DATE-SEED.md`**: summary of about 4,000 characters. Income, bank, cap, army and workers over time, events, the largest fights with value lost, results per design, purchases, idle worker time, time in the designer. Read this first.
 - **`DATE-SEED.jsonl`**: seed and every command. `GunGrid.Headless replay FILE` runs the match again and checks it against the recording. `--from 300 --to 330` prints that window in detail.
 
-The summary also names the controls of each player (*Mouse and keyboard*, *Xbox controller*, *PS5 controller*, *Steam Deck controls*) with their share of the match, the game version, both systems, LAN, VPN or internet, ping, and waits. In the `.jsonl` these are lines with `n`: what happened, for which side, on which tick. In multiplayer both computers write the same files. Only when a player leaves or the line breaks do the last ticks differ, as the guest is always a little behind.
+The summary also names the controls of each player (*Mouse and keyboard*, *Xbox controller*, *PS5 controller*, *Steam Deck controls*) with their share of the match, the game version, all systems, LAN, VPN or internet, ping, and waits. In the `.jsonl` these are lines with `n`: what happened, for which side, on which tick. In multiplayer all computers write the same files. Only when a player leaves or the line breaks do the last ticks differ, as the guest is always a little behind.
 
-The first line of the `.jsonl` also holds the difficulty (`boost`), and a surrender is an ordinary command, so both are repeated.
+The first line of the `.jsonl` also holds the map and each player's side, damage factor and start (`boost` in logs before 0.2.0), and a surrender is an ordinary command, so both are repeated.
 
 A replay is exact only on the same rules, on any system. Each log stores a fingerprint of the rules and the replay warns when it differs.
 
@@ -56,6 +56,15 @@ From the first match between two people (seed 49958, 30 minutes): armies were lu
 - 300 AI matches: wins by side 141 : 151, 8 undecided, median 11.9 minutes (before 145 : 148, 7, 10.5). Depot health is not the reason for the longer matches: with 400 the median is the same.
 - 60 sieges of a held plateau: broken 54 (before 55).
 - Not judged by a person yet: whether baiting still works, whether warnings come in time or too often, how running workers feel. The main base (1,800 health) still falls in seconds to a large army.
+
+## Four players, 31 December 2026
+- One against one is unchanged: the same 300 seeds give the same results as in 0.1.4.
+- 2 v 2, 300 AI matches: 125 : 154 by side, 21 undecided. Free-for-all, 500 matches: wins by corner 118, 118, 106, 120, 38 undecided; the first player is out after about 7 minutes.
+- One AI alone, by damage factor x1, 1.25, 1.5, 2: against two it won 11, 28, 39 and 66%; against three 6% with x1.5 and 28% with x2.
+- Load on a Steam Deck: four AIs take 0.2 ms per tick on average and 15 ms at worst, eight take 0.5 and 21 ms. A tick may take 33 ms. The game drew 800 units in 7.4 ms on average, 14.5 at worst.
+- Four copies on one Steam Deck, with windows, played to the end with identical logs. Leaving, AI takeover, chat, pause and surrender in teams are part of `PLAYERS=4 tools/nettest.sh`.
+- First match by a person (seed 53554, 2 v 2 with an AI team mate, both at x2 damage): won at 6:56. The team mate built 20 units to the player's 10.
+- Not tried yet: several real computers, how the map and the AI team mate feel, chat with Steam's keyboard, flicker on the new map.
 
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.

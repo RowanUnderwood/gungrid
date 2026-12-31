@@ -25,7 +25,7 @@ function receive(e) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    // In multiplayer both players may share the same match. One mail is enough.
+    // In multiplayer several players may share the same match. One mail is enough.
     const cache = CacheService.getScriptCache();
     const mark = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, log));
     if (cache.get(mark)) return 'ok';

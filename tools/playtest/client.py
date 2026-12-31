@@ -93,4 +93,4 @@ def play(g, seed):
 if __name__ == "__main__":
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     r = play(GunGrid(), seed)
-    print("winner:", {0: "script", 1: "AI", 2: "draw", -1: "undecided"}[r["winner"]], f"after {r['seconds'] / 60:.1f} min, hash {r['hash']}")
+    print("winner:", {0: "script", 1: "AI", 8: "draw", -1: "undecided"}[r["winner"]], f"after {r['seconds'] / 60:.1f} min, hash {r['hash']}")

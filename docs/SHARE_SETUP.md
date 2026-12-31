@@ -14,7 +14,7 @@ To check it: turn sharing on, play against the AI for at least 30 seconds and le
 
 ## Good to know
 - The address is public, as the game contains it. The script therefore takes only match logs, at most 2 MB each and 60 a day. If someone abuses it anyway, choose *Deploy > Manage deployments > Archive*: sharing stops at once.
-- When both players share the same match, you get one mail.
+- When several players share the same match, you get one mail.
 - The mail text is the summary. The attached `.jsonl.gz` unpacks to the file that `GunGrid.Headless replay` reads.
 - After changing the script: *Manage deployments > Edit > New version*. A new deployment would get another address.
 - Tests: `python tools/share/test.py` (the game's side) and `node tools/share/relay.test.mjs` (the script).

@@ -82,6 +82,8 @@ jobs:
           ls GunGrid
       - name: Play a match between two copies
         run: HEADLESS=1 bash tools/nettest.sh 40 "$PWD/try/GunGrid/${{ matrix.file }}"
+      - name: Play two against two with three copies and the AI
+        run: PLAYERS=3 HEADLESS=1 bash tools/nettest.sh 40 "$PWD/try/GunGrid/${{ matrix.file }}"
       - name: Update it through its menu
         shell: pwsh # Git Bash has rights that get past a protected folder
         run: python tools/updatetest.py try/GunGrid "downloads/*-${{ matrix.target }}.*"

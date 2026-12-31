@@ -1,4 +1,4 @@
-Prototype for playtesting. **Both players of a multiplayer match need the same version.**
+Prototype for playtesting. **All players of a multiplayer match need the same version.**
 
 | Your computer | Download |
 |---|---|
@@ -7,6 +7,16 @@ Prototype for playtesting. **Both players of a multiplayer match need the same v
 | Linux, Steam Deck | `linux-x64.tar.gz` |
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
+
+New in 0.2.0:
+- Multiplayer for two to four: two against two, free-for-all, or together against the AI. The host sets sides, colours and damage in the new lobby and can give any seat to the AI.
+- A second map for it, Vesta Cross, with four bases.
+- *Teams and free-for-all* in the main menu: the same matches against the AI alone, with an AI as team mate.
+- Team mates see what the others see. A side loses with its last main base; until then a player without one fights on.
+- When a guest leaves a match of three or more, the AI takes over and the match goes on.
+- Damage of x1.25, x1.5 or x2 for a weaker player, visible to everybody in the lobby.
+- Chat: Enter to the team, Shift+Enter to everybody. H, or a press on the left stick, opens quick messages such as ATTACK HERE and HELP ME, which AI team mates follow.
+- Multiplayer works only with other computers on 0.2.0.
 
 New in 0.1.4:
 - *Open the port for me* now closes the port again when you quit right after hosting. Before, it could stay open on the router. If you used it in an older version, look for a leftover "GunGrid" rule for port 7780 in your router and remove it.
