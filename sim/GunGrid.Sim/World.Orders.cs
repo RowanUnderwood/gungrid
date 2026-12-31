@@ -16,6 +16,7 @@ public sealed partial class World
 
     void SetOrder(Entity e, Order o, bool queue)
     {
+        e.FleeUntil = 0; e.CalmUntil = Tick + CalmTicks; // an order wins over fear
         // Gathering never ends by itself, so a queued order replaces it.
         if (queue && e.Order.Type is not (OrderType.Idle or OrderType.Gather)) { e.Queue.Add(o); return; }
         e.Queue.Clear();
@@ -41,6 +42,7 @@ public sealed partial class World
 
     void StepOrders(Entity e)
     {
+        if (e.Kind == Kind.Worker && Fear(e)) { Drive(e, e.FleeTo, 0.5f); return; }
         Vector2? goal = null;
         float stop = 0.25f;
         var o = e.Order;
@@ -49,6 +51,16 @@ public sealed partial class World
         {
             case OrderType.Idle:
                 if (e.Kind == Kind.Worker) { goal = AutoGather(e); stop = 0.6f; break; }
+                if (!IsRogue(e))
+                {
+                    bool roused = target != null && e.TargetId == e.RousedBy;
+                    float leash = roused ? e.RousedLeash : PostDistance;
+                    if (target != null && !(roused ? Roused(e, target) : InReach(e, target, leash))) { e.TargetId = 0; target = null; }
+                    // At the end of the leash it stands and fires until the enemy leaves its reach.
+                    if (target == null) { if (Vector2.Distance(e.Home, e.Pos) > 1.5f) goal = e.Home; }
+                    else if (Chase(e, target, out stop) is { } to && (Vector2.Distance(e.Home, e.Pos) < leash || Vector2.Distance(e.Home, to) < Vector2.Distance(e.Home, e.Pos))) goal = to;
+                    break;
+                }
                 if (target != null && Vector2.Distance(e.Home, e.Pos) < LeashDistance && Vector2.Distance(e.Home, target.Pos) < LeashDistance + 6) goal = Chase(e, target, out stop);
                 else if (target == null && Vector2.Distance(e.Home, e.Pos) > 1.5f) goal = e.Home;
                 else if (target != null) { e.TargetId = 0; goal = e.Home; }
@@ -66,7 +78,7 @@ public sealed partial class World
                 break;
 
             case OrderType.AttackMove:
-                goal = target != null ? Chase(e, target, out stop) : o.Pos;
+                goal = target == null ? o.Pos : target.Kind == Kind.Worker && !IsRogue(e) ? null : Chase(e, target, out stop);
                 break;
 
             case OrderType.Attack:
@@ -217,6 +229,72 @@ public sealed partial class World
         int n = 0;
         foreach (var w in Entities) if (w.Kind == Kind.Worker && w.Team == self.Team && w != self && w.Alive && w.Order.Type == OrderType.Gather && w.Order.Target == node.Id) n++;
         return n;
+    }
+
+    /// <summary>Workers this far from the main base are at an expansion, and run from armed enemies this near.</summary>
+    public const float ExpansionDistance = 14, FearDistance = 7;
+    const float SafeDistance = 9;
+    const int CalmTicks = 5 * TicksPerSecond;
+
+    /// <summary>Where a worker's job is, whether or not it is there now.</summary>
+    Vector2 Job(Entity e) => e.Order.Type == OrderType.Build ? e.Order.Pos
+        : Find(e.SiteId) is { } site ? site.Pos : e.Order.Type == OrderType.Gather && Find(e.Order.Target) is { } node ? node.Pos : e.Pos;
+
+    static bool Fearless(Entity e) => e.Order.Type is OrderType.Hold or OrderType.Move;
+
+    Entity? Danger(Entity e, Vector2 at, float r)
+    {
+        Entity? near = null; float best = float.MaxValue;
+        foreach (var o in Near(at, r))
+        {
+            if (o.Team != 1 - e.Team || o.Mounts.Length == 0 || !o.Done || !CanSee(e.Team, o) || !CanHurt(o, e)) continue;
+            float d = Vector2.DistanceSquared(o.Pos, at);
+            if (d < best) { best = d; near = o; }
+        }
+        return near;
+    }
+
+    /// <summary>Whether the worker is running. At an expansion it runs from what its side sees, at the main base only when hit.</summary>
+    bool Fear(Entity e)
+    {
+        if (e.Team >= Neutral || Find(Teams[e.Team].BaseId) is not { } home) return false;
+        bool running = e.Flees(Tick);
+        if (Fearless(e) || Tick < e.CalmUntil) { e.FleeUntil = 0; return false; }
+        if ((Tick + e.Id) % 6 == 0)
+        {
+            var job = Job(e);
+            if (Vector2.Distance(job, home.Pos) > ExpansionDistance)
+            {
+                var danger = Danger(e, e.Pos, running ? SafeDistance : FearDistance);
+                if (danger != null) FleeFrom(e, home, danger.Pos);
+                if (danger != null || (running && Danger(e, job, SafeDistance) != null)) e.FleeUntil = Tick + CalmTicks;
+            }
+        }
+        // Its depot fell meanwhile: settle at another one.
+        if (running && Find(e.SiteId) == null && e.Order.Type == OrderType.Gather) { e.SiteId = 0; Finish(e); }
+        return e.Flees(Tick);
+    }
+
+    void FleeFrom(Entity e, Entity home, Vector2 danger)
+    {
+        var off = e.Pos - danger; var to = home.Pos - e.Pos;
+        e.FleeTo = home.Pos + (to == Vector2.Zero ? default : -Vector2.Normalize(to) * (home.Footprint * 0.7f + 1));
+        // The enemy stands in the way home: first get away from it.
+        if (off != Vector2.Zero && to != Vector2.Zero && Vector2.Dot(Vector2.Normalize(-off), Vector2.Normalize(to)) > 0.5f)
+        {
+            var side = Vector2.Clamp(e.Pos + Vector2.Normalize(off) * 5, new(0.6f), new(Map.Size - 0.6f));
+            if (Map.LineClear(e.Pos, side, e.Body)) e.FleeTo = side;
+        }
+    }
+
+    /// <summary>A worker was hit. Near the main base it runs behind the building.</summary>
+    void Scare(Entity e, Vector2 from)
+    {
+        if (e.Team >= Neutral || Fearless(e) || Tick < e.CalmUntil || Find(Teams[e.Team].BaseId) is not { } home) return;
+        e.FleeUntil = Tick + CalmTicks;
+        if (Vector2.Distance(Job(e), home.Pos) > ExpansionDistance) { FleeFrom(e, home, from); return; }
+        var away = home.Pos - from;
+        e.FleeTo = home.Pos + (away == Vector2.Zero ? new(1, 0) : Vector2.Normalize(away)) * (home.Footprint * 0.7f + 1.2f);
     }
 
     /// <summary>

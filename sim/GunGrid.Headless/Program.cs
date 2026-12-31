@@ -8,6 +8,7 @@ using GunGrid.Sim;
 // GunGrid.Headless siege [seeds] [firstSeed]               AI against idle units holding the high ground, as in playtest 9199
 // GunGrid.Headless record [seed] [folder]                  AI against AI, written as a match log
 // GunGrid.Headless replay file [--from s] [--to s] [--step s]   runs a match log again; with a window, prints it in detail
+// GunGrid.Headless bait                                    one fast unit teases idle units toward a larger force, as in playtest 49958
 // GunGrid.Headless serve [port]                            playtest bridge
 string mode = args.ElementAtOrDefault(0) ?? "batch";
 int Int(int i, int fallback) => int.TryParse(args.ElementAtOrDefault(i), out int v) ? v : fallback;
@@ -66,6 +67,8 @@ if (mode == "idle")
     }
     return;
 }
+
+if (mode == "bait") { Bait.Run(); return; }
 
 if (mode == "siege")
 {
@@ -162,4 +165,43 @@ static class Siege
         w.Submit(new Command { Type = CommandType.Lock, Team = 0, Units = [list[^1].Id], Arg = 1 });
         return list;
     }
+}
+
+/// <summary>Eight idle units of one group, one bait that shoots, runs and comes back, and twelve units on HOLD waiting for whoever follows.</summary>
+static class Bait
+{
+    public static void Run()
+    {
+        foreach (string gun in new[] { "wpn_cannon", "wpn_flame", "wpn_ap" })
+            foreach (string body in new[] { "body_walk", "body_drive" })
+            {
+                int lost = 0, taken = 0; float furthest = 0; const int seeds = 10;
+                for (ulong seed = 1; seed <= seeds; seed++)
+                {
+                    var w = new World(new() { Seed = seed, Arena = true });
+                    Design D(string b, string g) => new(4, [P(b, 1, 2), P(g, 1, 1)], "x");
+                    var post = new System.Numerics.Vector2(7, 18);
+                    var idle = Enumerable.Range(0, 8).Select(i => w.SpawnUnit(0, D(body, gun), post + new System.Numerics.Vector2(i / 4 * 1.3f, (i % 4 - 1.5f) * 1.3f))).ToList();
+                    var trap = Enumerable.Range(0, 12).Select(i => w.SpawnUnit(1, D("body_walk", "wpn_cannon"), new(20.5f + i / 4 * 1.3f, 18 + (i % 4 - 1.5f) * 1.3f))).ToList();
+                    var bait = w.SpawnUnit(1, D("body_drive", "wpn_cannon"), new(22, 18));
+                    if (Enum.TryParse<CommandType>("Group", out var group)) w.Submit(new() { Type = group, Units = [.. idle.Select(e => e.Id)], Arg = 1 });
+                    w.Submit(new() { Type = CommandType.Hold, Team = 1, Units = [.. trap.Select(e => e.Id)] });
+                    while (w.Seconds < 120)
+                    {
+                        if (w.Tick % 6 == 0 && bait.Alive)
+                        {
+                            float near = idle.Where(e => e.Alive).Select(e => System.Numerics.Vector2.Distance(e.Pos, bait.Pos)).DefaultIfEmpty(99).Min();
+                            // In until they react or its own gun reaches, then back behind the trap.
+                            bool seen = idle.Any(e => e.Alive && e.TargetId != 0);
+                            w.Submit(new() { Type = CommandType.Move, Team = 1, Units = [bait.Id], X = seen || near < 6 ? Math.Max(bait.Pos.X, 12) + 4 : post.X, Y = 18 });
+                        }
+                        w.Step();
+                        foreach (var e in idle) if (e.Alive) furthest = Math.Max(furthest, e.Pos.X - e.Home.X);
+                    }
+                    lost += idle.Count(e => !e.Alive); taken += trap.Count(e => !e.Alive) + (bait.Alive ? 0 : 1);
+                }
+                Console.WriteLine($"{body} {gun}: lost {lost / (float)seeds:0.0} of 8, took {taken / (float)seeds:0.0} of 13, went {furthest:0.0} tiles from the post");
+            }
+    }
+    static Placement P(string id, int x, int y) => new(Module.Create(0, ModuleDb.Get(id), new Rng(1)), x, y, 0);
 }

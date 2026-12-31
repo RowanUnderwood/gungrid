@@ -86,7 +86,7 @@ public sealed partial class World
         else
         {
             u = SpawnUnit(e.Team, d, FreeSpot(exit, d.Stats.Radius, d.Body), SimMath.Atan2(dir.Y, dir.X));
-            u.BornGroup = e.AutoGroup;
+            u.BornGroup = e.AutoGroup; u.Groups = e.AutoGroup > 0 ? 1 << e.AutoGroup : 0;
             t.UnitsBuilt++;
         }
         if (e.Rally is { } r) Begin(u, u.Kind == Kind.Worker ? new Order { Type = OrderType.Move, Pos = r } : new Order { Type = OrderType.AttackMove, Pos = r });
@@ -190,6 +190,14 @@ public sealed partial class World
 
             case CommandType.Hold:
                 foreach (var e in Mine(c, e => e.Mobile)) SetOrder(e, new Order { Type = OrderType.Hold }, false);
+                break;
+
+            case CommandType.Group:
+                if (c.Arg is < 1 or > 10) break;
+                int bit = 1 << c.Arg, army = 1 << 1;
+                if (c.Target == 0) foreach (var e in Entities) if (e.Team == c.Team) e.Groups &= ~bit;
+                // Group 1 is the main army: units leave it for another group, and leave the others when they come back.
+                foreach (var e in Mine(c, _ => true)) e.Groups = bit == army ? army : (e.Groups & ~army) | bit;
                 break;
 
             case CommandType.Gather:

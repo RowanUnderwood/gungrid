@@ -5,7 +5,7 @@ namespace GunGrid.Sim;
 public enum CommandType
 {
     Move, AttackMove, Attack, Stop, Hold, Gather, Build, TrainWorker, Produce, CancelQueue,
-    SaveDesign, Dismantle, EquipHero, Resurrect, Rally, AutoGroup, Pickup, OpenChest, Buy, Sell, Upgrade, Lock, Return, Sneak, Surrender,
+    SaveDesign, Dismantle, EquipHero, Resurrect, Rally, AutoGroup, Pickup, OpenChest, Buy, Sell, Upgrade, Lock, Return, Sneak, Surrender, Group,
 }
 
 /// <summary>One module in a submitted layout, referring to an owned module by uid.</summary>
@@ -20,7 +20,7 @@ public sealed class Command
     public int Target { get; init; }
     public float X { get; init; }
     public float Y { get; init; }
-    /// <summary>Design id, control group, shop slot, module uid or queue index (-1 cancels an upgrade), depending on the type. Lock: 1 locks, 0 unlocks.</summary>
+    /// <summary>Design id, control group, shop slot, module uid or queue index (-1 cancels an upgrade), depending on the type. Lock: 1 locks, 0 unlocks. Group: 1 to 10, with Target 1 to add and 0 to replace.</summary>
     public int Arg { get; init; }
     /// <summary>For Build: depot, factory1 or turret. For SaveDesign: the name.</summary>
     public string? Text { get; init; }

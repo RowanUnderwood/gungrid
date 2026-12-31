@@ -55,6 +55,7 @@ public sealed partial class World
                     t.Carbon -= s.Carbon; t.Silicon -= s.Silicon; t.CapUsed += s.Cap;
                     e.ReplicateTimer = e.ReplicateSeconds;
                     var c = e.Kind == Kind.Turret ? AddTurret(e.Team, e.Design, TurretSpot(e)!.Value, 0, copy: true) : SpawnUnit(e.Team, e.Design, FreeSpot(e.Pos, e.Radius, e.Body), e.Facing, copy: true);
+                    c.Groups = e.Groups;
                     t.UnitsBuilt++;
                     Events.Add(new(EventType.Produced, c.Pos, default, c.Id, c.Team, Parent: e.Id));
                 }
@@ -91,6 +92,7 @@ public sealed partial class World
         for (int i = 0; i < e.Cooldowns.Length; i++) e.Cooldowns[i] -= Dt * SlowFactor(e, Seconds);
         if (e.Order.Type == OrderType.Sneak) { e.TargetId = 0; return; }
 
+        if (e.TargetId == 0) e.RousedBy = 0;
         if ((Tick + e.Id) % 6 == 0) Scan(e);
         var target = Find(e.TargetId);
         if (target != null && (!Hostile(e.Team, target) || !CanSee(e.Team, target))) { target = null; e.TargetId = 0; }
@@ -132,6 +134,7 @@ public sealed partial class World
             if (!Hostile(e.Team, o) || !CanSee(e.Team, o) || !CanHurt(e, o)) continue;
             float d = EdgeDistance(e, o);
             list.Add((d, o));
+            if (!Wants(e, o, d)) continue;
             // Prefer close threats, then things that cannot shoot back.
             float score = d + (o.Mounts.Length == 0 ? 6 : 0) + (o.Id == e.TargetId ? -1.5f : 0);
             if (score < bestScore) { bestScore = score; best = o.Id; }
@@ -139,10 +142,66 @@ public sealed partial class World
         foreach (var (_, o) in list.OrderBy(t => t.d).ThenBy(t => t.o.Id).Take(10)) e.Nearby.Add(o.Id);
 
         if (e.Order.Type == OrderType.Attack) { e.TargetId = e.Order.Target; return; }
-        // An idle unit that was shot from out of sight keeps chasing its attacker for a while.
-        if (best == 0 && e.Order.Type == OrderType.Idle && Find(e.TargetId) is { } prev && Hostile(e.Team, prev) && CanSee(e.Team, prev) && Vector2.Distance(e.Pos, prev.Pos) < 14) return;
-        if (e.Order.Type is OrderType.Idle or OrderType.AttackMove or OrderType.Hold || e.Kind == Kind.Turret) e.TargetId = best;
+        // An idle unit that was shot from out of sight, or called by its group, keeps at that enemy for a while.
+        if (best == 0 && e.Order.Type == OrderType.Idle && Find(e.TargetId) is { } prev && Hostile(e.Team, prev) && CanSee(e.Team, prev)
+            && (IsRogue(e) ? Vector2.Distance(e.Pos, prev.Pos) < 14 : e.RousedBy == prev.Id && Roused(e, prev))) return;
+        if (e.Order.Type is OrderType.Idle or OrderType.AttackMove or OrderType.Hold || e.Kind == Kind.Turret) 
+        {
+            e.TargetId = best;
+            if (best != 0 && e.Order.Type == OrderType.Idle && e.Kind != Kind.Turret) CallGroup(e, Find(best)!);
+        }
         else e.TargetId = best != 0 && Find(best) is { } b && EdgeDistance(e, b) <= e.Mounts.Max(m => m.Range) ? best : 0;
+    }
+
+    // ---------------------------------------------------------------- idle units
+    // They mind their post, so that a single enemy cannot lure them off one by one, and they fight together.
+
+    /// <summary>How far beyond its longest gun an idle unit starts a fight, and how far from its post it goes for it.</summary>
+    public const float NoticeMargin = 1.5f, PostDistance = 5;
+    /// <summary>How near members of a control group must be to join in.</summary>
+    public const float GroupHelp = 8;
+
+    /// <summary>Rogues beside their chest follow rules of their own.</summary>
+    static bool IsRogue(Entity e) => e.Team >= Neutral;
+    static float LongestGun(Entity e) { float r = 0; foreach (var m in e.Mounts) r = Math.Max(r, m.Range); return r; }
+    /// <summary>Whether a unit could fire at the enemy from no further than this from its post.</summary>
+    static bool InReach(Entity e, Entity enemy, float fromPost) => Vector2.Distance(e.Home, enemy.Pos) - enemy.Radius <= LongestGun(e) + fromPost;
+
+    /// <summary>Whether a unit goes for this enemy by itself. Its guns fire at anything in range regardless.</summary>
+    bool Wants(Entity e, Entity enemy, float distance)
+    {
+        if (IsRogue(e) || e.Kind == Kind.Turret) return true;
+        if (e.Order.Type == OrderType.Idle) return distance <= Math.Max(LongestGun(e), Math.Min(e.Sight, LongestGun(e) + NoticeMargin)) && InReach(e, enemy, PostDistance);
+        // An attack-moving army shoots workers it comes across, but chasing them is for the player to order.
+        if (e.Order.Type == OrderType.AttackMove && enemy.Kind == Kind.Worker) return distance <= LongestGun(e);
+        return true;
+    }
+
+    /// <summary>Calls idle members of the same control group nearby.</summary>
+    void CallGroup(Entity e, Entity enemy)
+    {
+        // The enemy must stay where the caller can fight it: a group that ran after it would be what a bait is for.
+        float reach = LongestGun(e) + PostDistance;
+        if (e.Groups == 0 || e.Team >= Neutral) return;
+        foreach (var ally in Near(e.Pos, GroupHelp))
+            if (ally != e && ally.Team == e.Team && (ally.Groups & e.Groups) != 0) Rouse(ally, enemy, e.Home, reach, LeashDistance);
+    }
+
+    static bool Roused(Entity e, Entity enemy) => Vector2.Distance(e.RousedAt, enemy.Pos) - enemy.Radius <= e.RousedReach;
+
+    /// <summary>A unit was shot. Against guns that outrange it by far it goes further from its post than usual.</summary>
+    void Answer(Entity e, Entity enemy)
+    {
+        float leash = LongestGun(enemy) > LongestGun(e) + PostDistance ? LeashDistance : PostDistance;
+        Rouse(e, enemy, e.Home, LongestGun(e) + leash, leash);
+    }
+
+    void Rouse(Entity e, Entity enemy, Vector2 at, float reach, float leash)
+    {
+        if (e.Kind is not (Kind.Unit or Kind.Hero) || e.TargetId != 0 || e.Order.Type != OrderType.Idle || e.Mounts.Length == 0) return;
+        if (!IsRogue(e) && (e.LockWanted || e.LockProgress > 0 || !CanHurt(e, enemy) || Vector2.Distance(at, enemy.Pos) - enemy.Radius > reach)) return;
+        e.TargetId = e.RousedBy = enemy.Id;
+        (e.RousedAt, e.RousedReach, e.RousedLeash) = (at, reach, leash);
     }
 
     bool InArc(Entity e, Mount m, Entity target)
@@ -390,7 +449,10 @@ public sealed partial class World
         }
         // Guards and idle units answer fire from beyond their sight.
         if (o.TargetId == 0 && o.Mounts.Length > 0 && o.Order.Type is OrderType.Idle && Find(p.Source) is { } src && Hostile(o.Team, src) && CanHurt(o, src))
-            foreach (var ally in Near(o.Pos, 5).ToList())
-                if (ally.Team == o.Team && (ally.Kind is Kind.Unit or Kind.Hero) && ally.TargetId == 0 && ally.Order.Type == OrderType.Idle) ally.TargetId = src.Id;
+        {
+            foreach (var ally in Near(o.Pos, 5)) if (ally.Team == o.Team) Answer(ally, src);
+            CallGroup(o, src);
+        }
+        if (o.Kind == Kind.Worker && Find(p.Source) is { } from) Scare(o, from.Pos);
     }
 }

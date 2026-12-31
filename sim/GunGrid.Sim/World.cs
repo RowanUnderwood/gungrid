@@ -221,7 +221,7 @@ public sealed partial class World
     Entity SpawnHero(Team t, Vector2 pos)
     {
         var e = Add(new Entity { Kind = Kind.Hero, Team = t.Index, Pos = pos, Home = pos });
-        t.HeroId = e.Id;
+        t.HeroId = e.Id; e.Groups = t.HeroGroups;
         EquipHeroStats(t, e);
         e.Hp = e.MaxHp; e.Shield = e.MaxShield;
         return e;
@@ -257,7 +257,7 @@ public sealed partial class World
     Entity AddBuilding(Kind kind, int team, Vector2 centre, int size, int tier, float buildTime)
     {
         int x = (int)MathF.Round(centre.X - size / 2f), y = (int)MathF.Round(centre.Y - size / 2f);
-        float hp = kind switch { Kind.Base => 1800, Kind.Depot => 400, Kind.Factory => 700 + 250 * tier, _ => 1 };
+        float hp = kind switch { Kind.Base => 1800, Kind.Depot => 800, Kind.Factory => 700 + 250 * tier, _ => 1 };
         var e = Add(new Entity
         {
             Kind = kind, Team = team, Pos = new(x + size / 2f, y + size / 2f), Hp = hp, MaxHp = hp, Radius = size * 0.5f, Footprint = size, Tier = tier,
@@ -299,7 +299,7 @@ public sealed partial class World
             var t = Teams[e.Team];
             if (e.Kind is Kind.Unit or Kind.Hero or Kind.Turret) { TallyOf(e.Team, e.Design?.Id ?? 0).Lost++; if (PlanTally(e.Team, e.Design?.Serial ?? 0) is { } v) v.Lost++; }
             if (e.Kind == Kind.Unit) t.UnitsLost++;
-            if (e.Kind == Kind.Hero) { t.HeroId = 0; t.HeroDeaths++; Say(t.Index, "Your hero has fallen"); }
+            if (e.Kind == Kind.Hero) { t.HeroId = 0; t.HeroGroups = e.Groups & -e.Groups; t.HeroDeaths++; Say(t.Index, "Your hero has fallen"); }
             if (e.Kind == Kind.Base && !Options.Arena) Winner = Winner < 0 ? 1 - e.Team : Neutral;
         }
         if (any) Entities.RemoveAll(e => !e.Alive);

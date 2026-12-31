@@ -75,6 +75,13 @@ public sealed class Entity
     public Offer?[] Offers = [];
     /// <summary>Control group the unit should join when it leaves the factory.</summary>
     public int BornGroup;
+    /// <summary>Control groups the unit is in, bit n for group n. Members near each other help each other.</summary>
+    public int Groups;
+    /// <summary>The enemy this idle unit answers or was called against, the area it must stay in to be worth it, and how far from its post the unit may go.</summary>
+    internal int RousedBy; internal Vector2 RousedAt; internal float RousedReach, RousedLeash;
+    // Workers running from danger. Their order waits meanwhile.
+    internal int FleeUntil, CalmUntil; internal Vector2 FleeTo;
+    public bool Flees(int tick) => tick < FleeUntil;
 
     public bool Alive => Hp > 0;
     public bool IsBuilding => Footprint > 0;
@@ -111,6 +118,7 @@ public sealed class Team
     /// <summary>Every version of every design and hero loadout saved in this match, also those replaced or dismantled since.</summary>
     public readonly List<Plan> Plans = [];
     internal int SneakWarnTick = -1000;
+    internal int HeroGroups = 1 << 1;
     public int UnitsBuilt, UnitsLost, ModulesFound, ChestsOpened, Gathered;
     public float DamageDealt;
     /// <summary>How many units containing each module were built.</summary>

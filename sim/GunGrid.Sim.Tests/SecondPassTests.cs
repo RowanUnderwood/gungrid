@@ -515,19 +515,27 @@ public class SecondPassTests
     [Fact]
     public void AfterAFailedAttackTheAiBuildsItsNewMainDesign()
     {
-        var w = New(4);
-        var bot = new Bot(w, 1, 4);
-        var fort = Make.D(4, Make.At("body_walk", 1, 1), Make.At("wpn_ap", 1, 0), Make.At("wpn_ap", 2, 1, 1), Make.At("wpn_ap", 1, 2, 2), Make.At("wpn_ap", 0, 1, 3));
-        for (int i = 0; i < 6; i++) { var g = w.SpawnUnit(0, fort, new Vector2(15 + i % 2 * 2, 54 + i * 2)); g.Hp = g.MaxHp = 1e6f; g.DamageMul = 4; Do(w, CommandType.Hold, [g.Id]); }
-        while (w.Seconds < 1800 && !bot.Ends.Any(e => e.failed)) { bot.Step(); w.Step(); }
-        Assert.Contains(bot.Ends, e => e.failed);
-        var t = w.Teams[1];
-        const int main = 1; // the first design either side saves here is the AI's main one
-        int mains = t.Tallies[main].Built, others = t.Tallies.Where(k => k.Key > main).Sum(k => k.Value.Built);
-        float until = w.Seconds + 600;
-        while (w.Seconds < until) { bot.Step(); w.Step(); }
-        mains = t.Tallies[main].Built - mains; others = t.Tallies.Where(k => k.Key > main).Sum(k => k.Value.Built) - others;
-        Assert.True(mains >= 6 && mains >= others, $"{mains} main, {others} others");
+        // Several seeds together: a single match depends on the loot.
+        var built = new (int main, int others)[6];
+        Parallel.For(0, built.Length, k =>
+        {
+            ulong seed = (ulong)k + 1;
+            var w = New(seed);
+            var bot = new Bot(w, 1, seed);
+            var fort = Make.D(4, Make.At("body_walk", 1, 1), Make.At("wpn_ap", 1, 0), Make.At("wpn_ap", 2, 1, 1), Make.At("wpn_ap", 1, 2, 2), Make.At("wpn_ap", 0, 1, 3));
+            for (int i = 0; i < 6; i++) { var g = w.SpawnUnit(0, fort, new Vector2(15 + i % 2 * 2, 54 + i * 2)); g.Hp = g.MaxHp = 1e6f; g.DamageMul = 4; Do(w, CommandType.Hold, [g.Id]); }
+            while (w.Seconds < 1800 && !bot.Ends.Any(e => e.failed)) { bot.Step(); w.Step(); }
+            Assert.Contains(bot.Ends, e => e.failed);
+            var t = w.Teams[1];
+            const int main = 1; // the first design either side saves here is the AI's main one
+            int Mains() => t.Tallies[main].Built; int Others() => t.Tallies.Where(k => k.Key > main).Sum(k => k.Value.Built);
+            int mains = Mains(), others = Others();
+            float until = w.Seconds + 600;
+            while (w.Seconds < until) { bot.Step(); w.Step(); }
+            built[k] = (Mains() - mains, Others() - others);
+        });
+        int m = built.Sum(b => b.main), o = built.Sum(b => b.others);
+        Assert.True(built.All(b => b.main >= 6) && m >= o, $"main and others: {string.Join(" ", built)}");
     }
 
     [Fact]

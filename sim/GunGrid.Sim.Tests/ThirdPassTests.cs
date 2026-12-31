@@ -171,7 +171,7 @@ public class ThirdPassTests
         Save(id, "New", new(Uid("body_drive"), 1, 2, 0), new(Uid("wpn_cannon"), 1, 1, 0));
         w.SpawnUnit(0, t.Designs[id], new Vector2(6, 66));
         w.Submit(new Command { Type = CommandType.Dismantle, Team = 0, Arg = id });
-        Run(w, 12);
+        Run(w, 25); // a Rogue may come first
         Assert.False(foe.Alive);
         old.Hp = 0; w.Step();
         Assert.Empty(t.Designs);
