@@ -190,7 +190,7 @@ public class ThirdPassTests
     {
         float Dealt(int shooter)
         {
-            var w = new World(new() { Arena = true, DamageBoost = [1.5f, 1] });
+            var w = new World(new() { Arena = true, Players = [new(0, 1.5f), new(1)] });
             w.SpawnUnit(shooter, Plain(), new Vector2(15, 18), 0);
             var foe = Sturdy(w.SpawnUnit(1 - shooter, Bare, new Vector2(18, 18)));
             while (foe.Hp == foe.MaxHp) w.Step();
@@ -205,7 +205,7 @@ public class ThirdPassTests
         string folder = Directory.CreateTempSubdirectory("gungrid").FullName;
         try
         {
-            var w = new World(new() { Seed = 5, DamageBoost = [1.25f, 1] });
+            var w = new World(new() { Seed = 5, Players = [new(0, 1.25f), new(1)] });
             var bots = new[] { new Bot(w, 0, 5), new Bot(w, 1, 5) };
             var log = new MatchLog(w, folder, "Player", "AI");
             while (w.Winner < 0)

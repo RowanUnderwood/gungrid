@@ -30,26 +30,26 @@ public sealed class MatchLog
     public static readonly string Rules = typeof(World).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Rules")?.Value is { Length: > 12 } v ? v[..12].ToLowerInvariant() : "unknown";
 
     sealed record Side(int Carbon, int Silicon, int Gathered, int Cap, int CapMax, int Army, int Units, int Workers, int IdleWorkers, int Depots, string Factories);
-    sealed class Fight { public int Start, End, Deaths; public Vector2 At; public int[] Lost = new int[2]; public int[] Units = new int[2]; public string Note = ""; }
+    sealed class Fight { public int Start, End, Deaths; public Vector2 At; public required int[] Lost, Units; public string Note = ""; }
 
     readonly World _w;
     readonly string[] _players;
     readonly List<(int tick, Side[] sides)> _rows = [];
     readonly List<Fight> _fights = [];
     readonly List<string> _events = [];
-    readonly SortedDictionary<string, int>[] _bought = [new(StringComparer.Ordinal), new(StringComparer.Ordinal)];
-    readonly int[] _spent = new int[2], _sold = new int[2], _commands = new int[2], _tier = [1, 1];
-    readonly float[] _idleWorkerSeconds = new float[2];
-    readonly bool[] _baseHit = new bool[2];
+    readonly SortedDictionary<string, int>[] _bought;
+    readonly int[] _spent, _sold, _commands, _tier;
+    readonly float[] _idleWorkerSeconds;
+    readonly bool[] _baseHit, _out;
     readonly StringBuilder _pending = new();
     readonly string? _stem;
     bool _started, _ended;
 
     readonly MatchInfo _info;
-    readonly string?[] _scheme = new string?[2];
-    readonly int[] _schemeSince = new int[2], _designerOpens = new int[2], _pauses = new int[2], _stalls = new int[2];
-    readonly SortedDictionary<string, int>[] _schemeTicks = [new(StringComparer.Ordinal), new(StringComparer.Ordinal)];
-    readonly float[] _designerSeconds = new float[2], _stallSeconds = new float[2];
+    readonly string?[] _scheme;
+    readonly int[] _schemeSince, _designerOpens, _pauses, _stalls;
+    readonly SortedDictionary<string, int>[] _schemeTicks;
+    readonly float[] _designerSeconds, _stallSeconds;
     float _pausedSeconds, _pingSum, _pingWorst; int _pings;
     string? _stopped;
     /// <summary>Set when the files could not be written.</summary>
@@ -57,26 +57,39 @@ public sealed class MatchLog
     public string? SummaryPath => _stem == null ? null : _stem + ".md";
 
     /// <param name="folder">Where to write, or null to keep the summary in memory.</param>
-    public MatchLog(World w, string? folder, string player0, string player1, DateTime? when = null, MatchInfo? info = null)
+    public MatchLog(World w, string? folder, string player0, string player1, DateTime? when = null, MatchInfo? info = null) : this(w, folder, [player0, player1], when, info) { }
+
+    /// <param name="players">A name for each player.</param>
+    public MatchLog(World w, string? folder, string[] players, DateTime? when = null, MatchInfo? info = null)
     {
-        _w = w; _players = [player0, player1]; _info = info ?? new();
+        int n = w.Teams.Length;
+        if (players.Length != n) throw new ArgumentException("Every player needs a name");
+        SortedDictionary<string, int>[] Counts() => [.. players.Select(_ => new SortedDictionary<string, int>(StringComparer.Ordinal))];
+        (_bought, _schemeTicks) = (Counts(), Counts());
+        (_spent, _sold, _commands, _tier) = (new int[n], new int[n], new int[n], [.. players.Select(_ => 1)]);
+        (_schemeSince, _designerOpens, _pauses, _stalls) = (new int[n], new int[n], new int[n], new int[n]);
+        (_idleWorkerSeconds, _designerSeconds, _stallSeconds) = (new float[n], new float[n], new float[n]);
+        (_baseHit, _out, _scheme) = (new bool[n], new bool[n], new string?[n]);
+        _w = w; _players = players; _info = info ?? new();
         w.Executing += OnCommand; w.Died += OnDeath;
         if (folder != null) _stem = Path.Combine(folder, $"{(when ?? DateTime.Now).ToString("yyyy-MM-dd-HHmmss", System.Globalization.CultureInfo.InvariantCulture)}-{w.Options.Seed}");
-        Line(new { seed = w.Options.Seed, rules = Rules, players = _players, boost = Boosted ? w.Options.DamageBoost : null, info });
+        Line(new { seed = w.Options.Seed, rules = Rules, players = _players, map = w.Options.Map, seats = w.Teams.Select(t => new Seat { Side = t.Side, Damage = w.Options.Players[t.Index].Damage, Human = w.Options.Players[t.Index].Human, Start = t.Start }), info });
         Sample();
     }
 
-    bool Boosted => _w.Options.DamageBoost.Any(b => b != 1);
+    bool Boosted => _w.Options.Players.Any(p => p.Damage != 1);
+    bool Duel => _w.Teams.Length == 2;
 
     void Line(object o) => _pending.AppendLine(JsonSerializer.Serialize(o, Json));
 
     void OnCommand(Command c)
     {
         Line(new { t = _w.Tick, c });
-        if (c.Team is < 0 or > 1) return;
+        if (c.Team < 0 || c.Team >= _players.Length) return;
         _commands[c.Team]++;
         var t = _w.Teams[c.Team];
         if (c.Type == CommandType.Surrender && _w.Winner < 0) Event($"{Who(c.Team)} surrendered");
+        if (c.Type == CommandType.Leave) Event($"{Who(c.Team)} left, the AI plays on");
         if (c.Type == CommandType.Buy)
         {
             var from = c.Target == 0 ? t.Shop : _w.Find(c.Target)?.Offers ?? [];
@@ -91,10 +104,10 @@ public sealed class MatchLog
 
     void OnDeath(Entity e)
     {
-        if (e.Team is not (0 or 1) || !e.Targetable) return;
+        if (e.Team >= World.Neutral || !e.Targetable) return;
         int value = World.ValueOf(e);
         var f = _fights.LastOrDefault(f => _w.Tick - f.End < 15 * World.TicksPerSecond && Vector2.Distance(f.At, e.Pos) < 12);
-        if (f == null) _fights.Add(f = new Fight { Start = _w.Tick, At = e.Pos });
+        if (f == null) _fights.Add(f = new Fight { Start = _w.Tick, At = e.Pos, Lost = new int[_players.Length], Units = new int[_players.Length] });
         f.End = _w.Tick; f.Deaths++;
         f.At += (e.Pos - f.At) / f.Deaths;
         f.Lost[e.Team] += value; f.Units[e.Team]++;
@@ -103,13 +116,15 @@ public sealed class MatchLog
     }
 
     string Who(int team) => _players[team];
+    string Names(IEnumerable<Team> teams) => string.Join(", ", teams.Select(t => Who(t.Index)));
+    List<Vector2> Bases => [.. _w.Map.Spots.Where(x => x.Kind == "base").Select(x => x.Pos)];
     void Event(string s) => _events.Add($"{Clock(_w.Tick)} {s}");
     static string Clock(int tick) { int s = tick / World.TicksPerSecond; return $"{s / 60}:{s % 60:00}"; }
 
     /// <summary>Records something the simulation does not know about. In a multiplayer match both sides get the same notes at the same tick.</summary>
     public void Note(MatchNote n)
     {
-        if (_ended || n.Team is < 0 or > 1) return;
+        if (_ended || n.Team < 0 || n.Team >= _players.Length) return;
         Line(new { t = _w.Tick, n });
         int k = n.Team;
         switch (n.Kind)
@@ -140,6 +155,7 @@ public sealed class MatchLog
         if (_ended) return;
         foreach (var t in _w.Teams)
         {
+            if (t.Out && !_out[t.Index]) { _out[t.Index] = true; if (!Duel) Event($"{Who(t.Index)} is out"); }
             if (_w.Find(t.BaseId) is { } b && !_baseHit[t.Index] && b.Hp < b.MaxHp) { _baseHit[t.Index] = true; Event($"{Who(t.Index)} base first damaged"); }
             if (_w.Tick % 30 == 0)
             {
@@ -188,19 +204,20 @@ public sealed class MatchLog
     public string Summary()
     {
         var s = new StringBuilder();
-        string result = _w.Winner switch { 0 or 1 => $"{Who(_w.Winner)} won", 2 => "draw", _ => _stopped == null ? "unfinished" : $"stopped ({_stopped})" } + (_w.Surrendered >= 0 ? $", {Who(_w.Surrendered)} surrendered," : "");
+        string result = _w.Winner switch { World.Draw => "draw", >= 0 => $"{Names(_w.Teams.Where(t => t.Side == _w.Winner))} won", _ => _stopped == null ? "unfinished" : $"stopped ({_stopped})" } + (_w.Surrendered >= 0 ? $", {Who(_w.Surrendered)} surrendered," : "");
         s.AppendLine($"# GunGrid match, seed {_w.Options.Seed}: {result} at {Clock(_w.Tick)}");
-        s.AppendLine($"Rules {Rules}. Left number {Who(0)}, right number {Who(1)}. Costs and values are carbon + silicon. Map 72x72, {Who(0)} base (10,60), {Who(1)} base (62,12).");
-        if (Boosted) s.AppendLine($"Difficulty: {Who(0)} deals x{_w.Options.DamageBoost[0]:0.##} damage, {Who(1)} x{_w.Options.DamageBoost[1]:0.##}.");
-        if (_info.Version != null) s.AppendLine($"Game {_info.Version}{(_info.Connection == null ? "" : $", multiplayer over {_info.Connection}")}.{(_info.Platforms is not { Length: 2 } on ? _info.Platforms is [var one] ? $" {Who(0)} on {one}." : "" : $" {Who(0)} on {on[0]}, {Who(1)} on {on[1]}.")}");
-        for (int k = 0; k < 2; k++)
+        s.AppendLine($"Rules {Rules}. {(Duel ? $"Left number {Who(0)}, right number {Who(1)}" : $"Numbers in the order {Names(_w.Teams)}")}. Costs and values are carbon + silicon. Map {(Duel ? "" : _w.Options.Map + " ")}{_w.Map.Size}x{_w.Map.Size}, {string.Join(", ", _w.Teams.Select(t => $"{Who(t.Index)} base ({Bases[t.Start].X:0},{Bases[t.Start].Y:0})"))}.");
+        if (!Duel) s.AppendLine($"Sides: {string.Join(" against ", _w.Teams.GroupBy(t => t.Side).Select(g => string.Join(" + ", g.Select(t => Who(t.Index)))))}.");
+        if (Boosted) s.AppendLine($"Difficulty: {string.Join(", ", _w.Teams.Select(t => $"{Who(t.Index)}{(t.Index == 0 ? " deals" : "")} x{_w.Options.Players[t.Index].Damage:0.##}{(t.Index == 0 ? " damage" : "")}"))}.");
+        if (_info.Version != null) s.AppendLine($"Game {_info.Version}{(_info.Connection == null ? "" : $", multiplayer over {_info.Connection}")}.{(_info.Platforms is not { Length: > 0 } on ? "" : " " + string.Join(", ", on.Take(_players.Length).Select((p, k) => (p, k)).Where(x => !string.IsNullOrEmpty(x.p)).Select(x => $"{Who(x.k)} on {x.p}")) + ".")}");
+        for (int k = 0; k < _players.Length; k++)
         {
             CountScheme(k);
             if (_scheme[k] == null) continue;
             float all = Math.Max(1, _schemeTicks[k].Values.Sum());
             s.AppendLine($"Controls of {Who(k)}: {(_schemeTicks[k].Count(x => x.Value > 0) < 2 ? _scheme[k] : string.Join(", ", _schemeTicks[k].Where(x => x.Value > 0).OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value / all * 100:0}%")))}.");
         }
-        if (_pings > 0) s.AppendLine($"Ping {_pingSum / _pings:0} ms on average, {_pingWorst:0} at worst. Waits: {(_stalls.Sum() == 0 ? "none" : string.Join(", ", Enumerable.Range(0, 2).Where(k => _stalls[k] > 0).Select(k => $"{_stalls[k]} for {Who(k)}, {_stallSeconds[k]:0.0} s")))}.");
+        if (_pings > 0) s.AppendLine($"Ping {_pingSum / _pings:0} ms on average, {_pingWorst:0} at worst. Waits: {(_stalls.Sum() == 0 ? "none" : string.Join(", ", Enumerable.Range(0, _players.Length).Where(k => _stalls[k] > 0).Select(k => $"{_stalls[k]} for {Who(k)}, {_stallSeconds[k]:0.0} s")))}.");
         s.AppendLine();
         s.AppendLine("## Economy and army");
         s.AppendLine("time | income/min | bank C+Si | cap used/max | army value | units | workers (idle) | depots | factory tiers");
@@ -209,11 +226,11 @@ public sealed class MatchLog
         var rows = _rows.Where((_, i) => i % stride == 0 || i == _rows.Count - 1).ToList();
         for (int i = 1; i < rows.Count; i++)
         {
-            var (a, b) = (rows[i].sides[0], rows[i].sides[1]);
+            var row = rows[i].sides; string All(Func<Side, string> what) => string.Join(", ", row.Select(what));
             float min = Math.Max(1, rows[i].tick - rows[i - 1].tick) / 1800f;
             string Rate(int k) => $"{(rows[i].sides[k].Gathered - rows[i - 1].sides[k].Gathered) / min:0}";
             string Tiers(Side x) => x.Factories == "" ? "none" : x.Factories;
-            s.AppendLine($"{Clock(rows[i].tick)} | {Rate(0)}, {Rate(1)} | {a.Carbon}+{a.Silicon}, {b.Carbon}+{b.Silicon} | {a.Cap}/{a.CapMax}, {b.Cap}/{b.CapMax} | {a.Army}, {b.Army} | {a.Units}, {b.Units} | {a.Workers} ({a.IdleWorkers}), {b.Workers} ({b.IdleWorkers}) | {a.Depots}, {b.Depots} | {Tiers(a)}, {Tiers(b)}");
+            s.AppendLine($"{Clock(rows[i].tick)} | {string.Join(", ", row.Select((_, k) => Rate(k)))} | {All(x => $"{x.Carbon}+{x.Silicon}")} | {All(x => $"{x.Cap}/{x.CapMax}")} | {All(x => $"{x.Army}")} | {All(x => $"{x.Units}")} | {All(x => $"{x.Workers} ({x.IdleWorkers})")} | {All(x => $"{x.Depots}")} | {All(Tiers)}");
         }
         s.AppendLine();
         s.AppendLine("## Events");
@@ -222,7 +239,7 @@ public sealed class MatchLog
         s.AppendLine();
         s.AppendLine($"## Fights: value lost by each side (largest {MaxFights} of {_fights.Count})");
         foreach (var f in _fights.OrderByDescending(f => f.Lost.Sum()).Take(MaxFights).OrderBy(f => f.Start))
-            s.AppendLine($"- {Clock(f.Start)} to {Clock(f.End)} at ({f.At.X:0},{f.At.Y:0}): {f.Lost[0]} ({f.Units[0]}), {f.Lost[1]} ({f.Units[1]}).{f.Note}");
+            s.AppendLine($"- {Clock(f.Start)} to {Clock(f.End)} at ({f.At.X:0},{f.At.Y:0}): {string.Join(", ", f.Lost.Select((v, k) => $"{v} ({f.Units[k]})"))}.{f.Note}");
         foreach (var t in _w.Teams)
         {
             s.AppendLine();
@@ -239,42 +256,47 @@ public sealed class MatchLog
             int minutes = Math.Max(1, _w.Tick / 1800);
             s.AppendLine($"Bought for {_spent[t.Index]}: {(_bought[t.Index].Count == 0 ? "nothing" : string.Join(", ", _bought[t.Index].Select(b => (b.Value > 1 ? b.Value + "x " : "") + b.Key)))}. Sold {_sold[t.Index]}. Looted {t.ModulesFound} from {t.ChestsOpened} chests. Hero died {t.HeroDeaths} times. Orders per minute {_commands[t.Index] / minutes}. Idle worker time {_idleWorkerSeconds[t.Index]:0} worker-seconds.");
         }
-        var designer = Enumerable.Range(0, 2).Where(k => _designerOpens[k] > 0).Select(k => $"{Who(k)} opened the designer {_designerOpens[k]} times for {_designerSeconds[k]:0} s in all.").ToList();
-        if (_pauses.Sum() > 0) designer.Add($"Paused {string.Join(", ", Enumerable.Range(0, 2).Where(k => _pauses[k] > 0).Select(k => $"{_pauses[k]} times by {Who(k)}"))}, {_pausedSeconds:0} s in all.");
+        var designer = Enumerable.Range(0, _players.Length).Where(k => _designerOpens[k] > 0).Select(k => $"{Who(k)} opened the designer {_designerOpens[k]} times for {_designerSeconds[k]:0} s in all.").ToList();
+        if (_pauses.Sum() > 0) designer.Add($"Paused {string.Join(", ", Enumerable.Range(0, _players.Length).Where(k => _pauses[k] > 0).Select(k => $"{_pauses[k]} times by {Who(k)}"))}, {_pausedSeconds:0} s in all.");
         if (designer.Count > 0) { s.AppendLine(); s.AppendLine(string.Join(" ", designer) + " (real time)"); }
         return s.ToString();
     }
 
     // ---------------------------------------------------------------- replay
 
-    public sealed record Recording(ulong Seed, string Rules, string[] Players, List<(int tick, Command command)> Commands, List<(int tick, string hash)> Marks, float[]? Boost = null)
+    public sealed record Recording(ulong Seed, string Rules, string[] Players, List<(int tick, Command command)> Commands, List<(int tick, string hash)> Marks)
     {
         public MatchInfo? Info { get; init; }
         public List<(int tick, MatchNote note)> Notes { get; init; } = [];
         /// <summary>Settings for a world that repeats this match.</summary>
-        public WorldOptions Options => new() { Seed = Seed, DamageBoost = Boost ?? [1, 1] };
+        public required WorldOptions Options { get; init; }
     }
 
-    sealed class Row { public ulong? Seed { get; init; } public string? Rules { get; init; } public string[]? Players { get; init; } public float[]? Boost { get; init; } public int T { get; init; } public Command? C { get; init; } public MatchNote? N { get; init; } public MatchInfo? Info { get; init; } public string? Hash { get; init; } }
+    /// <summary>How a player takes part, with the base they drew. No default differs from zero, because the log leaves zeros out.</summary>
+    sealed class Seat { public int Side { get; init; } public float Damage { get; init; } public bool Human { get; init; } public int Start { get; init; } }
+
+    sealed class Row { public ulong? Seed { get; init; } public string? Rules { get; init; } public string[]? Players { get; init; } public float[]? Boost { get; init; } public string? Map { get; init; } public Seat[]? Seats { get; init; } public int T { get; init; } public Command? C { get; init; } public MatchNote? N { get; init; } public MatchInfo? Info { get; init; } public string? Hash { get; init; } }
 
     /// <summary>Reads a .jsonl file. A line cut short by a crash ends the recording there.</summary>
     public static Recording Read(string path)
     {
         ulong seed = 0; string rules = "unknown"; string[] players = ["side 0", "side 1"];
         var commands = new List<(int, Command)>(); var marks = new List<(int, string)>(); var notes = new List<(int, MatchNote)>(); MatchInfo? info = null;
-        bool head = false; float[]? boost = null;
+        bool head = false; PlayerSetup[] seats = [new(0), new(1)]; string map = Map.Small;
         foreach (var line in File.ReadLines(path))
         {
             Row? r;
             try { r = JsonSerializer.Deserialize<Row>(line, Json); } catch (JsonException) { break; }
             if (r == null) continue;
-            if (r.Players != null) { seed = r.Seed ?? 0; rules = r.Rules ?? rules; players = r.Players; boost = r.Boost is { Length: 2 } ? r.Boost : null; info = r.Info; head = true; }
+            if (r.Players != null) { seed = r.Seed ?? 0; rules = r.Rules ?? rules; players = r.Players; map = r.Map ?? map;
+                seats = r.Seats is { Length: > 0 } on ? [.. on.Select(x => new PlayerSetup(x.Side, x.Damage, x.Human, x.Start))] : r.Boost is [var a, var b] ? [new(0, a), new(1, b)] : seats; // Boost: up to 0.1.4
+                info = r.Info; head = true; }
             else if (r.C != null) commands.Add((r.T, r.C));
             else if (r.N != null) notes.Add((r.T, r.N));
             else if (r.Hash != null) marks.Add((r.T, r.Hash));
         }
         if (!head) throw new InvalidDataException("Not a GunGrid match log");
-        return new(seed, rules, players, commands, marks, boost) { Info = info, Notes = notes };
+        return new(seed, rules, players, commands, marks) { Options = new() { Seed = seed, Map = map, Players = seats }, Info = info, Notes = notes };
     }
 
     /// <summary>Runs a recording again. Each step is reported; returns the tick of the first mismatch, or -1 when every mark agrees.</summary>

@@ -6,7 +6,7 @@ public enum Terrain : byte { Ground, Rough, Water, Ramp, Rock }
 
 public sealed record MapSpot(string Kind, Vector2 Pos, int Tier);
 
-/// <summary>Tile map. One tile is one world unit. Maps are symmetric under a 180 degree turn.</summary>
+/// <summary>Tile map. One tile is one world unit. The small map is symmetric under a 180 degree turn, larger ones under a quarter turn.</summary>
 public sealed class Map
 {
     public readonly int Size;
@@ -142,6 +142,22 @@ public sealed class Map
 
     // ---------------------------------------------------------------- maps
 
+    public const string Small = "Ceres Cut";
+    public const string Large = "Vesta Cross";
+    /// <summary>For measuring the load of eight players. Not offered in the game.</summary>
+    public const string Load = "Load 8";
+    public static readonly string[] Names = [Small, Large];
+    public static Map Named(string name) => name switch { Small => CeresCut(), Large => VestaCross(), Load => LoadMap(), _ => throw new ArgumentException($"There is no map {name}") };
+
+    /// <summary>How far the part of the map around a spot is turned against the part that was drawn.</summary>
+    public float TurnAt(Vector2 at)
+    {
+        if (!_quarters) return at.Y > at.X ? 0 : MathF.PI;
+        float c = Size / 2f;
+        return (at.X < c ? at.Y >= c ? 0 : 1 : at.Y < c ? 2 : 3) * MathF.PI / 2;
+    }
+    bool _quarters;
+
     public static Map Arena()
     {
         var m = new Map(36);
@@ -199,12 +215,107 @@ public sealed class Map
         return m;
     }
 
+    /// <summary>
+    /// "Vesta Cross", for up to four: a plateau base in each corner, a coolant river in the shape of a cross between them with two fords
+    /// on each arm, and a hill over its middle. The lower left quarter is drawn, the others are the same, turned.
+    /// </summary>
+    static Map VestaCross()
+    {
+        var m = new Map(112);
+        // River. A ford on the upper arm at x needs one on the right arm at 111 - x, because the two meet as neighbours once turned.
+        m.Rect(0, 56, 55, 57, Sim.Terrain.Water); m.Rect(54, 56, 55, 111, Sim.Terrain.Water);
+        foreach (int c in new[] { 10, 32 }) { m.Rect(c - 3, 56, c + 3, 57, Sim.Terrain.Ground); m.Rect(54, 111 - c - 3, 55, 111 - c + 3, Sim.Terrain.Ground); }
+        // Central hill
+        m.Rect(46, 56, 55, 65, Sim.Terrain.Ground, 1);
+        m.Rect(43, 59, 45, 62, Sim.Terrain.Ramp);
+        m.Rect(49, 66, 52, 68, Sim.Terrain.Ramp);
+        // Main base plateau
+        m.Rect(2, 90, 21, 109, Sim.Terrain.Ground, 1);
+        m.Rect(22, 97, 24, 101, Sim.Terrain.Ramp);
+        m.Rect(9, 87, 13, 89, Sim.Terrain.Ramp);
+        // Chokes and cover
+        m.Rect(30, 92, 31, 98, Sim.Terrain.Rock); m.Rect(30, 103, 31, 110, Sim.Terrain.Rock);
+        m.Rect(1, 80, 7, 81, Sim.Terrain.Rock); m.Rect(14, 80, 19, 81, Sim.Terrain.Rock);
+        m.Rect(23, 84, 24, 87, Sim.Terrain.Rock); m.Rect(36, 80, 37, 86, Sim.Terrain.Rock);
+        m.Rect(45, 92, 46, 97, Sim.Terrain.Rock); m.Rect(15, 62, 20, 63, Sim.Terrain.Rock);
+        m.Rect(42, 71, 43, 74, Sim.Terrain.Rock);
+        // A pond before the inner fords
+        m.Rect(27, 76, 31, 79, Sim.Terrain.Water); m.Rect(28, 75, 30, 80, Sim.Terrain.Water);
+        // Rough ground
+        m.Rect(34, 91, 42, 96, Sim.Terrain.Rough); m.Rect(9, 70, 15, 74, Sim.Terrain.Rough);
+        m.Rect(18, 67, 23, 73, Sim.Terrain.Rough); m.Rect(43, 78, 50, 83, Sim.Terrain.Rough);
+        m.Rect(36, 61, 40, 66, Sim.Terrain.Rough);
+        // Side plateau with better loot
+        m.Rect(26, 64, 33, 71, Sim.Terrain.Ground, 1);
+        m.Rect(34, 67, 36, 69, Sim.Terrain.Ramp);
+        m.Rect(0, 56, 0, 111, Sim.Terrain.Rock); m.Rect(0, 111, 55, 111, Sim.Terrain.Rock);
+
+        m.Spot("base", 10, 100, 0);
+        m.Spot("carbon", 4, 98, 0); m.Spot("carbon", 4, 102, 0); m.Spot("silicon", 10, 107, 0);
+        // Expansions
+        m.Spot("carbon", 37, 106, 0); m.Spot("carbon", 40, 107, 0); m.Spot("silicon", 43, 107, 0);
+        m.Spot("carbon", 4, 76, 0); m.Spot("carbon", 4, 70, 0); m.Spot("silicon", 4, 73, 0);
+        // Loot
+        m.Spot("chest", 18, 85, 1); m.Spot("chest", 27, 90, 1); m.Spot("chest", 10, 77, 1); m.Spot("chest", 27, 106, 1);
+        m.Spot("chest", 38, 100, 2); m.Spot("chest", 20, 75, 2); m.Spot("chest", 28, 67, 2); m.Spot("chest", 50, 92, 2);
+        m.Spot("chest", 50, 60, 3);
+        m.Spot("shop", 42, 88, 0);
+        m.Turn();
+        return m;
+    }
+
+    /// <summary>Eight bases on a very large, plain map: two in each quarter.</summary>
+    static Map LoadMap()
+    {
+        var m = new Map(160);
+        m.Rect(0, 80, 79, 81, Sim.Terrain.Water); m.Rect(78, 80, 79, 159, Sim.Terrain.Water);
+        foreach (int c in new[] { 14, 40, 66 }) { m.Rect(c - 4, 80, c + 4, 81, Sim.Terrain.Ground); m.Rect(78, 159 - c - 4, 79, 159 - c + 4, Sim.Terrain.Ground); }
+        foreach (int x in new[] { 0, 44 })
+        {
+            m.Rect(x + 2, 138, x + 21, 157, Sim.Terrain.Ground, 1);
+            m.Rect(x + 22, 145, x + 24, 149, Sim.Terrain.Ramp); m.Rect(x + 9, 135, x + 13, 137, Sim.Terrain.Ramp);
+            m.Spot("base", x + 10, 148, 0);
+            m.Spot("carbon", x + 4, 146, 0); m.Spot("carbon", x + 4, 150, 0); m.Spot("silicon", x + 10, 155, 0);
+            m.Spot("carbon", x + 4, 116, 0); m.Spot("carbon", x + 4, 110, 0); m.Spot("silicon", x + 4, 113, 0);
+            m.Rect(x + 1, 121, x + 7, 122, Sim.Terrain.Rock); m.Rect(x + 14, 121, x + 19, 122, Sim.Terrain.Rock);
+            m.Spot("chest", x + 18, 128, 1); m.Spot("chest", x + 28, 132, 1); m.Spot("chest", x + 10, 126, 1); m.Spot("chest", x + 24, 104, 2); m.Spot("chest", x + 12, 92, 2);
+            m.Spot("shop", x + 28, 116, 0);
+        }
+        m.Rect(0, 80, 0, 159, Sim.Terrain.Rock); m.Rect(0, 159, 79, 159, Sim.Terrain.Rock);
+        m.Turn();
+        return m;
+    }
+
     void Rect(int x0, int y0, int x1, int y1, Terrain t, byte h = 0)
     {
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { Terrain[Index(x, y)] = t; Height[Index(x, y)] = h; }
     }
 
     void Spot(string kind, int x, int y, int tier) => Spots.Add(new(kind, new(x, y), tier));
+
+    /// <summary>Copies the lower left quarter onto the others, turned by 90 degrees each time. Bases then follow each other around the centre.</summary>
+    void Turn()
+    {
+        _quarters = true;
+        int n = Size;
+        for (int y = n / 2; y < n; y++)
+            for (int x = 0; x < n / 2; x++)
+                for ((int px, int py, int k) = (x, y, 0); k < 3; k++)
+                {
+                    int src = Index(px, py); (px, py) = (n - 1 - py, px);
+                    Terrain[Index(px, py)] = Terrain[src]; Height[Index(px, py)] = Height[src];
+                }
+        ShapeRamps();
+        var drawn = Spots.ToList(); Spots.Clear();
+        foreach (var kind in drawn.GroupBy(s => s.Kind == "base")) // a whole quarter's worth of one kind at a time
+            for (int k = 0; k < 4; k++)
+                foreach (var s in kind)
+                {
+                    var p = s.Pos;
+                    for (int i = 0; i < k; i++) p = new(n - p.Y, p.X);
+                    Spots.Add(s with { Pos = p });
+                }
+    }
 
     /// <summary>Copies the lower-left half (below the diagonal) onto the other half, turned 180 degrees.</summary>
     void Mirror()
@@ -225,6 +336,7 @@ public sealed class Map
 public sealed class Paths(Map map)
 {
     const int MaxCached = 96;
+    internal Profile? Profile;
     readonly Dictionary<(int goal, BodyType body), (float[] dist, long used)> _cache = [];
     int _version = -1;
     long _clock;
@@ -237,7 +349,9 @@ public sealed class Paths(Map map)
         _clock++;
         if (_cache.TryGetValue(key, out var hit)) { _cache[key] = (hit.dist, _clock); return hit.dist; }
         if (_cache.Count >= MaxCached) _cache.Remove(_cache.MinBy(kv => kv.Value.used).Key);
+        long began = Profile == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
         var d = Compute(key.Item1, body);
+        if (Profile != null) { Profile.Paths += System.Diagnostics.Stopwatch.GetTimestamp() - began; Profile.Fields++; }
         _cache[key] = (d, _clock);
         return d;
     }

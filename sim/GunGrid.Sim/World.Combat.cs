@@ -28,7 +28,7 @@ public sealed partial class World
         if (e.Locked != was) e.Mounts = e.Locked ? e.LockedMounts : e.FreeMounts;
     }
 
-    bool Hostile(int team, Entity e) => e.Alive && e.Team != team && e.Targetable;
+    bool Hostile(int team, Entity e) => e.Alive && e.Targetable && !Allied(e.Team, team);
 
     void StepStatus(Entity e)
     {
@@ -117,7 +117,7 @@ public sealed partial class World
                     if (o != null && Hostile(e.Team, o) && CanSee(e.Team, o) && InArc(e, m, o)) { shoot = o; break; }
                 }
             if (shoot == null) continue;
-            Fire(e, m, shoot, hidden && (shoot.Team >= Neutral || (e.DetectedBy & (1 << shoot.Team)) == 0));
+            Fire(e, m, shoot, hidden && !Detected(e, shoot.Team));
             e.Cooldowns[i] = m.Cooldown;
         }
     }
@@ -431,7 +431,7 @@ public sealed partial class World
         if (mul <= 0) return;
         if (o.Body != BodyType.Flying && Map.HeightAt(o.Pos) > p.FromHeight) mul *= UphillDamage;
         if (!o.Done) mul *= 1.25f;
-        if (p.Team < Neutral) mul *= Options.DamageBoost[p.Team];
+        if (p.Team < Neutral) mul *= Options.Players[p.Team].Damage;
         float d = damage * mul;
         if (p.Team < Neutral) { Teams[p.Team].DamageDealt += d; if (!Options.Arena) TallyOf(p.Team, p.DesignId).Damage += d; if (PlanTally(p.Team, p.Plan) is { } k) k.Damage += d; }
         o.HitByTeam = p.Team; o.HitByDesign = p.DesignId; o.HitByPlan = p.Plan;
@@ -450,7 +450,7 @@ public sealed partial class World
         // Guards and idle units answer fire from beyond their sight.
         if (o.TargetId == 0 && o.Mounts.Length > 0 && o.Order.Type is OrderType.Idle && Find(p.Source) is { } src && Hostile(o.Team, src) && CanHurt(o, src))
         {
-            foreach (var ally in Near(o.Pos, 5)) if (ally.Team == o.Team) Answer(ally, src);
+            foreach (var ally in Near(o.Pos, 5)) if (Allied(ally.Team, o.Team)) Answer(ally, src);
             CallGroup(o, src);
         }
         if (o.Kind == Kind.Worker && Find(p.Source) is { } from) Scare(o, from.Pos);

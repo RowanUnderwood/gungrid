@@ -42,9 +42,9 @@ public sealed partial class WorldView : Node3D
         AddChild(Camera);
         _unitMat = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/unit.gdshader") };
         var flat = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/flat.gdshader") };
-        _cubes = Multi(new BoxMesh { Size = Vector3.One, Material = flat }, 6000);
-        _shadows = Multi(new PlaneMesh { Size = Vector2.One, Material = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/shadow.gdshader") } }, 1200);
-        _rings = Multi(Ring(flat), 1200);
+        _cubes = Multi(new BoxMesh { Size = Vector3.One, Material = flat }, 12000);
+        _shadows = Multi(new PlaneMesh { Size = Vector2.One, Material = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/shadow.gdshader") } }, 2400);
+        _rings = Multi(Ring(flat), 2400);
         _ghost = NewGhost();
         Focus = new NVec(w.Map.Size / 2f);
     }

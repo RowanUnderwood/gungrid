@@ -7,16 +7,28 @@ public sealed class WorldOptions
     public ulong Seed { get; init; } = 1;
     /// <summary>Small flat map with no bases or economy, for testing designs.</summary>
     public bool Arena { get; init; }
-    /// <summary>Factor on all damage each side deals: the difficulty setting.</summary>
-    public float[] DamageBoost { get; init; } = [1, 1];
+    /// <summary>One of Map.Names.</summary>
+    public string Map { get; init; } = GunGrid.Sim.Map.Small;
+    /// <summary>The players, up to World.MaxPlayers. Those with the same side are a team.</summary>
+    public PlayerSetup[] Players { get; init; } = [new(0), new(1)];
 }
+
+/// <param name="Side">0 to 7. Players of one side share their sight, cannot hurt each other, and win or lose together.</param>
+/// <param name="Damage">Factor on all damage this player deals: the difficulty setting and the handicap.</param>
+/// <param name="Human">Counts when a side gives up: it does once every human on it has.</param>
+/// <param name="Start">Which base of the map, or -1: the player's own number on the small map, drawn by lot on larger ones.</param>
+public sealed record PlayerSetup(int Side, float Damage = 1, bool Human = true, int Start = -1);
 
 /// <summary>The whole game state and its rules. Advance it with Step(); change it only through Submit().</summary>
 public sealed partial class World
 {
     public const int TicksPerSecond = 30;
     public const float Dt = 1f / TicksPerSecond;
-    public const int Neutral = 2;
+    public const int MaxPlayers = 8;
+    /// <summary>The team number of Rogues, chests, nodes and shops.</summary>
+    public const int Neutral = MaxPlayers;
+    /// <summary>Winner when nobody is left.</summary>
+    public const int Draw = Neutral;
     public const int MaxCap = 200;
 
     public readonly WorldOptions Options;
@@ -24,7 +36,9 @@ public sealed partial class World
     public readonly Paths Paths;
     public readonly List<Entity> Entities = [];
     readonly Dictionary<int, Entity> _byId = [];
-    public readonly Team[] Teams = [new() { Index = 0 }, new() { Index = 1 }];
+    /// <summary>One per player.</summary>
+    public readonly Team[] Teams;
+    readonly int[] _side = new int[MaxPlayers + 1];
     public readonly List<Projectile> Projectiles = [];
     public readonly List<SimEvent> Events = [];
     public readonly DropPool Loot;
@@ -34,16 +48,21 @@ public sealed partial class World
     readonly List<Command> _inbox = [];
     int _nextId = 1, _nextModule = 1, _nextDesign = 1, _rogueCursor, _restocks;
     public int Tick { get; private set; }
-    /// <summary>-1 while playing, else the winning team; 2 is a draw.</summary>
+    /// <summary>-1 while playing, else the winning side, or Draw.</summary>
     public int Winner { get; private set; } = -1;
-    /// <summary>The team that gave up, or -1.</summary>
+    /// <summary>The team that gave up last, or -1.</summary>
     public int Surrendered { get; private set; } = -1;
     public float Seconds => Tick * Dt;
 
     public World(WorldOptions options)
     {
         Options = options;
-        Map = options.Arena ? Map.Arena() : Map.CeresCut();
+        if (options.Players.Length is < 2 or > MaxPlayers || options.Players.Any(p => p.Side is < 0 or >= MaxPlayers)) throw new ArgumentException("A match needs 2 to 8 players on sides 0 to 7");
+        Map = options.Arena ? Map.Arena() : Map.Named(options.Map);
+        var starts = Starts(options, Map);
+        Teams = [.. options.Players.Select((p, i) => new Team { Index = i, Side = p.Side, Human = p.Human, Start = starts[i] })];
+        _side[Neutral] = -1;
+        foreach (var t in Teams) _side[t.Index] = t.Side;
         Paths = new Paths(Map);
         _combat = new Rng(options.Seed ^ 0xC0);
         _setup = new Rng(options.Seed ^ 0x5E);
@@ -53,10 +72,45 @@ public sealed partial class World
         _roguePool = new DropPool(options.Seed ^ 0x9061);
         _buckets = new List<Entity>[(Map.Size / BucketSize + 1) * (Map.Size / BucketSize + 1)];
         for (int i = 0; i < _buckets.Length; i++) _buckets[i] = [];
-        foreach (var t in Teams) { t.Visible = new bool[Map.Size * Map.Size]; t.Explored = new bool[Map.Size * Map.Size]; }
+        // Players of one side look at the same maps, so whatever one of them sees, all do.
+        foreach (var t in Teams)
+        {
+            var first = Teams.First(o => o.Side == t.Side);
+            t.Visible = first == t ? new bool[Map.Size * Map.Size] : first.Visible; t.Explored = first == t ? new bool[Map.Size * Map.Size] : first.Explored;
+        }
         Setup();
         RebuildBuckets();
         UpdateVision();
+    }
+
+    /// <summary>Whether two teams are the same or on one side. Rogues are only allied with themselves.</summary>
+    public bool Allied(int a, int b) => _side[a] == _side[b];
+    /// <summary>Teams still in the match on the other sides.</summary>
+    public IEnumerable<Team> Opponents(int team) => Teams.Where(t => !t.Out && t.Side != Teams[team].Side);
+
+    /// <summary>Which base each player gets. Team mates get neighbouring ones, as far as that is possible.</summary>
+    static int[] Starts(WorldOptions o, Map map)
+    {
+        var bases = map.Spots.Where(s => s.Kind == "base").Select(s => s.Pos).ToList(); int n = o.Players.Length;
+        if (n > bases.Count) throw new ArgumentException($"{o.Map} has room for {bases.Count} players");
+        var starts = o.Players.Select(p => p.Start).ToArray();
+        if (starts.Any(s => s >= bases.Count) || starts.Where(s => s >= 0).GroupBy(s => s).Any(g => g.Count() > 1)) throw new ArgumentException("Two players cannot start at the same base");
+        if (bases.Count == 2) { for (int i = 0; i < n; i++) if (starts[i] < 0) starts[i] = starts.Contains(i) ? 1 - i : i; return starts; }
+        // The bases of larger maps are listed around the centre. Sides are laid along that ring in a random order, from a random base on.
+        var rng = new Rng(o.Seed ^ 0x57A7);
+        var sides = o.Players.Select(p => p.Side).Distinct().ToList(); rng.Shuffle(sides);
+        var order = new List<int>();
+        foreach (int side in sides) { var members = Enumerable.Range(0, n).Where(i => o.Players[i].Side == side).ToList(); rng.Shuffle(members); order.AddRange(members); }
+        int at = rng.Next(bases.Count);
+        // Two players on a large ring start opposite each other.
+        int step = Math.Max(1, sides.Count == n ? bases.Count / n : 1);
+        foreach (int i in order)
+        {
+            if (starts[i] >= 0) continue;
+            while (starts.Contains(at % bases.Count)) at++;
+            starts[i] = at % bases.Count; at += step;
+        }
+        return starts;
     }
 
     public Entity? Find(int id) => _byId.GetValueOrDefault(id);
@@ -66,6 +120,10 @@ public sealed partial class World
     /// <summary>For observers such as the match log. They must not change anything.</summary>
     public event Action<Command>? Executing;
     public event Action<Entity>? Died;
+
+    /// <summary>For measuring only: when set, Step adds the time its parts take, in Stopwatch ticks. It never influences the match.</summary>
+    public Profile? Profile { get => _profile; set => Paths.Profile = _profile = value; }
+    Profile? _profile;
 
     public void Step()
     {
@@ -77,7 +135,9 @@ public sealed partial class World
 
         for (int i = 0; i < Entities.Count; i++) { var e = Entities[i]; e.PrevPos = e.Pos; e.PrevFacing = e.Facing; }
         RebuildBuckets();
+        long at = _profile == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
         if (Tick % 6 == 0) UpdateVision();
+        if (_profile != null) { _profile.Vision += System.Diagnostics.Stopwatch.GetTimestamp() - at; at = System.Diagnostics.Stopwatch.GetTimestamp(); }
 
         int count = Entities.Count; // entities created this tick start acting next tick
         for (int i = 0; i < count; i++)
@@ -91,7 +151,9 @@ public sealed partial class World
             if (e.Mounts.Length > 0 && e.Done) StepCombat(e);
             if (e.Mobile) StepOrders(e);
         }
+        if (_profile != null) { _profile.Units += System.Diagnostics.Stopwatch.GetTimestamp() - at; at = System.Diagnostics.Stopwatch.GetTimestamp(); }
         StepProjectiles();
+        if (_profile != null) _profile.Shots += System.Diagnostics.Stopwatch.GetTimestamp() - at;
         StepTeams();
         RemoveDead();
     }
@@ -100,12 +162,12 @@ public sealed partial class World
 
     void Setup()
     {
-        foreach (var s in Map.Spots.Where(s => s.Kind == "base").Select((s, i) => (s, i)))
+        var bases = Map.Spots.Where(s => s.Kind == "base").Select(s => s.Pos).ToList();
+        foreach (var t in Teams)
         {
-            var t = Teams[s.i];
             RollHero(t);
             if (Options.Arena) { t.Carbon = t.Silicon = 99999; t.CapMax = MaxCap; continue; }
-            var b = AddBuilding(Kind.Base, t.Index, s.s.Pos, 4, 0, 0);
+            var b = AddBuilding(Kind.Base, t.Index, bases[t.Start], 4, 0, 0);
             t.BaseId = b.Id;
             t.Carbon = 300; t.Silicon = 120;
             var toCentre = Vector2.Normalize(new Vector2(Map.Size / 2f) - b.Pos);
@@ -133,7 +195,7 @@ public sealed partial class World
         Restock();
     }
 
-    /// <summary>Both heroes get the same three multipliers in a random order, so they differ without one being better.</summary>
+    /// <summary>All heroes get the same three multipliers in a random order, so they differ without one being better.</summary>
     void RollHero(Team t)
     {
         var m = new List<float> { 1.3f, 1.1f, 0.9f };
@@ -143,7 +205,7 @@ public sealed partial class World
         AddPlan(t, t.HeroDesign);
     }
 
-    /// <summary>Gives a team a module directly. Both teams get identical rolls for the same salt and id.</summary>
+    /// <summary>Gives a team a module directly. All teams get identical rolls for the same salt and id.</summary>
     public Module Give(Team t, string id, ulong salt)
     {
         ulong h = 1469598103934665603UL ^ salt ^ Options.Seed;
@@ -160,7 +222,7 @@ public sealed partial class World
         for (int i = 0; i < n; i++)
         {
             // Mirrored like the map, so both sides face the same camps.
-            float a = i * MathF.Tau / n + 0.6f + (at.Y > at.X ? 0 : MathF.PI);
+            float a = i * MathF.Tau / n + 0.6f + Map.TurnAt(at);
             var pos = at + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * 1.7f;
             var e = SpawnUnit(Neutral, Guards.For(tier, i), pos, a);
             e.Home = pos;
@@ -294,15 +356,40 @@ public sealed partial class World
             if (e.IsBuilding) Map.Release(e.Id);
             _byId.Remove(e.Id);
             foreach (var m in e.Carried) DropItem(m, e.Pos);
-            if (e.HitByTeam is 0 or 1 && e.Targetable && e.HitByTeam != e.Team) { var k = TallyOf(e.HitByTeam, e.HitByDesign); k.Kills++; k.KillValue += ValueOf(e); if (PlanTally(e.HitByTeam, e.HitByPlan) is { } v) { v.Kills++; v.KillValue += ValueOf(e); } }
+            if (e.HitByTeam is >= 0 and < Neutral && e.Targetable && e.HitByTeam != e.Team) { var k = TallyOf(e.HitByTeam, e.HitByDesign); k.Kills++; k.KillValue += ValueOf(e); if (PlanTally(e.HitByTeam, e.HitByPlan) is { } v) { v.Kills++; v.KillValue += ValueOf(e); } }
             if (e.Team >= Neutral || !e.Targetable) continue;
             var t = Teams[e.Team];
             if (e.Kind is Kind.Unit or Kind.Hero or Kind.Turret) { TallyOf(e.Team, e.Design?.Id ?? 0).Lost++; if (PlanTally(e.Team, e.Design?.Serial ?? 0) is { } v) v.Lost++; }
             if (e.Kind == Kind.Unit) t.UnitsLost++;
             if (e.Kind == Kind.Hero) { t.HeroId = 0; t.HeroGroups = e.Groups & -e.Groups; t.HeroDeaths++; Say(t.Index, "Your hero has fallen"); }
-            if (e.Kind == Kind.Base && !Options.Arena) Winner = Winner < 0 ? 1 - e.Team : Neutral;
         }
-        if (any) Entities.RemoveAll(e => !e.Alive);
+        if (!any) return;
+        Entities.RemoveAll(e => !e.Alive);
+        CheckSides();
+    }
+
+    /// <summary>A side is out when all its main bases are gone, or every human on it has given up. The last one wins.</summary>
+    void CheckSides()
+    {
+        if (Options.Arena || Winner >= 0) return;
+        bool Lost(int side)
+        {
+            var own = Teams.Where(t => t.Side == side).ToList();
+            return own.All(t => Find(t.BaseId) == null) || (own.Any(t => t.GaveUp) && own.All(t => t.GaveUp || !t.Human));
+        }
+        var losers = Teams.Where(t => !t.Out).Select(t => t.Side).Distinct().Where(Lost).ToList();
+        if (losers.Count == 0) return;
+        foreach (var t in Teams) if (losers.Contains(t.Side)) { t.Out = true; t.OutTick = Tick; }
+        var left = Teams.Where(t => !t.Out).Select(t => t.Side).Distinct().ToList();
+        if (left.Count < 2) { Winner = left.Count == 1 ? left[0] : Draw; return; }
+        // The others play on without them. What is left of the losers falls apart, to nobody's credit.
+        foreach (var e in Entities)
+        {
+            if (e.Team >= Neutral || !Teams[e.Team].Out || !e.Alive) continue;
+            e.Hp = 0; e.HitByTeam = -1;
+            Events.Add(new(EventType.Death, e.Pos, default, e.Id, e.Team));
+        }
+        foreach (var t in Teams) if (t.Out && t.OutTick == Tick) Events.Add(new(EventType.PlayerOut, default, default, 0, t.Index));
     }
 
     void DropItem(Module m, Vector2 near)
@@ -375,14 +462,17 @@ public sealed partial class World
                     t.Visible[i] = t.Explored[i] = true;
                 }
             if (e.DetectRange > 0)
-                foreach (var o in Near(e.Pos, e.DetectRange)) if (o.Stealth) o.DetectedBy |= 1 << e.Team;
+                foreach (var o in Near(e.Pos, e.DetectRange)) if (o.Stealth) o.DetectedBy |= 1 << t.Side;
         }
     }
 
+    /// <summary>Whether a detector of this team or its side has the unit in range. Rogues have none.</summary>
+    bool Detected(Entity e, int team) => team < Neutral && (e.DetectedBy & (1 << _side[team])) != 0;
+
     public bool CanSee(int team, Entity e)
     {
-        if (e.Team == team) return true;
-        if (e.Cloaked(Tick) && (team >= Neutral || (e.DetectedBy & (1 << team)) == 0)) return false;
+        if (e.Team == team || Allied(e.Team, team)) return true;
+        if (e.Cloaked(Tick) && !Detected(e, team)) return false;
         return team >= Neutral || Options.Arena || Teams[team].Visible[Map.IndexOf(e.Pos)];
     }
 
@@ -434,3 +524,6 @@ public static class Guards
     public static Design For(int tier, int i) { var s = Sets[tier - 1]; return s[i % s.Length]; }
     public static IEnumerable<Design> All => Sets.SelectMany(s => s);
 }
+
+/// <summary>Where the time of a tick goes. Units includes the paths they ask for.</summary>
+public sealed class Profile { public long Vision, Units, Shots, Paths; public int Fields; }

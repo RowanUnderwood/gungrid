@@ -53,7 +53,7 @@ public sealed class Entity
     /// <summary>Sees onto higher ground from below. Flyers do so anyway, and any unit on a ramp.</summary>
     public bool SeesUp;
     public float DetectRange, ReplicateSeconds, ReplicateTimer;
-    /// <summary>Bit per team that currently detects this cloaked unit.</summary>
+    /// <summary>Bit per side that currently detects this cloaked unit.</summary>
     public int DetectedBy;
 
     // Workers
@@ -103,7 +103,11 @@ public sealed class Owned(Module module)
 
 public sealed class Team
 {
-    public int Index;
+    public int Index, Side;
+    /// <summary>Number of its base among those of the map.</summary>
+    public int Start;
+    /// <summary>GaveUp: the AI plays on for the player while a human team mate has not. Out: beaten.</summary>
+    public bool Human, GaveUp, Out; public int OutTick;
     public int Carbon, Silicon, CapUsed, CapMax;
     public readonly SortedDictionary<int, Owned> Modules = [];
     public readonly SortedDictionary<int, Design> Designs = [];

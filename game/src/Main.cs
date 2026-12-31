@@ -118,12 +118,12 @@ public sealed partial class Main : Node3D
         _online = net != null; _cut = null;
         Me = Pal.Mine = net != null ? Net.Session!.Team : 0;
         _level = arena || net != null ? 0 : Difficulty;
-        W = new World(new() { Seed = net?.Seed ?? Seed, Arena = arena, DamageBoost = [arena ? 1 : Levels[_level].boost, 1] });
+        W = new World(!arena && net == null && _loadTest != null ? _loadTest : new() { Seed = net?.Seed ?? Seed, Arena = arena, Players = [new(0, arena ? 1 : Levels[_level].boost), new(1)] });
         View = new WorldView { ViewTeam = Me }; AddChild(View); View.Load(W);
         View.Reveal = arena;
         _bots.Clear();
         if (arena) GiveArenaModules();
-        else if (net == null) _bots.Add(new Bot(W, 1, Seed));
+        else if (net == null) for (int i = 1; i < W.Teams.Length; i++) _bots.Add(new Bot(W, i, Seed));
         Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
         Designer.Reset(); Plans.Close(); Hud.Reset(); ResetAlerts();
         if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + (b.Pos.Y > b.Pos.X ? new NVec(3, -3) : new NVec(-3, 3)); // toward the middle of the map
@@ -138,6 +138,7 @@ public sealed partial class Main : Node3D
     }
 
     int _level; // difficulty of the match being played
+    WorldOptions? _loadTest; // --scene=load
 
     void GiveArenaModules()
     {
@@ -688,7 +689,7 @@ public sealed partial class Main : Node3D
     {
         float cx = ui.Size.X / 2;
         ui.Panel(new(cx - 130, 80, 260, 146), _cut != null ? Pal.Yellow : W.Winner == Me ? Pal.LGreen : Pal.LRed);
-        string s = _cut != null ? "STOPPED" : W.Winner == Me ? "VICTORY" : W.Winner == World.Neutral ? "DRAW" : "DEFEAT";
+        string s = _cut != null ? "STOPPED" : W.Winner == Me ? "VICTORY" : W.Winner == World.Draw ? "DRAW" : "DEFEAT";
         ui.DrawSetTransform(new(cx - s.Length * 9, 90), 0, new(3, 3)); ui.Text(0, 0, s, _cut != null ? Pal.Yellow : W.Winner == Me ? Pal.LGreen : Pal.LRed); ui.DrawSetTransform(Vector2.Zero);
         ui.Text(cx - 118, 122, $"{"",-16}{"YOU",7}{"ENEMY",9}", Pal.Grey);
         var (a, b) = (My, W.Teams[1 - Me]);
@@ -712,7 +713,7 @@ public sealed partial class Main : Node3D
     double _lastAdvance, _testClock; int _frames; double _worst; bool _shot;
     readonly List<double> _times = [];
 
-    /// <summary>--scene=game|arena|stress|menu [--seconds=N] [--open=designer|shop|hero] [--shot=file.png] [--seed=N] [--size=WxH] [--autoplay]</summary>
+    /// <summary>--scene=game|arena|stress|load|menu [--seconds=N] [--open=designer|shop|hero] [--shot=file.png] [--seed=N] [--size=WxH] [--autoplay]</summary>
     void TestSetup()
     {
         Sfx.Muted = true;
@@ -726,16 +727,25 @@ public sealed partial class Main : Node3D
         if (scene is "update" or "updated") { _script = UpdateTest(scene == "updated"); return; }
         if (scene == "net") { _script = NetTest(); return; }
         if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; HelpOpen = _args.GetValueOrDefault("open") == "help"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); if (_args.GetValueOrDefault("open") == "update") Updates.Open(); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        if (scene == "load")
+        {
+            // --sides=0011 --seconds=600: an AI for each, all in view; frame times over 20 seconds after that time.
+            string sides = _args.GetValueOrDefault("sides", "0123");
+            _loadTest = new() { Seed = Seed, Map = sides.Length > 4 ? Map.Load : Map.Large, Players = [.. sides.Select(c => new PlayerSetup(c - '0'))] };
+            DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
+        }
         Start(scene is "arena" or "stress");
+        if (scene == "load") { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = true; }
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
         if (scene == "stress")
         {
             Designer.Close();
             DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
-            for (int i = 0; i < 200; i++)
+            int many = int.Parse(_args.GetValueOrDefault("units", "200")), across = many > 200 ? 13 : 10; float down = 20f / (many / 2f / across);
+            for (int i = 0; i < many; i++)
             {
                 int team = i % 2;
-                var u = W.SpawnUnit(team, StressDesign(i), new NVec(6 + i / 2 % 10 * 1.1f + team * 14, 8 + i / 20 * 2f), 0);
+                var u = W.SpawnUnit(team, StressDesign(i), new NVec((many > 200 ? 3 : 6) + i / 2 % across * 1.1f + team * (many > 200 ? 16 : 14), 8 + i / 2 / across * Math.Min(2f, down)), 0);
                 u.MaxHp = u.Hp = 1e7f;
                 foreach (var mount in u.Mounts) mount.Shots = 9; // enough for 2,000 projectiles in the air
             }
@@ -1161,7 +1171,7 @@ public sealed partial class Main : Node3D
 
         // Third pass: drafts, retreat, sneaking, settings, surrender, plans
         Difficulty = 1; Start(false); yield return 0;
-        Check("difficulty reaches the match", W.Options.DamageBoost[0] == 1.25f && W.Options.DamageBoost[1] == 1);
+        Check("difficulty reaches the match", W.Options.Players[0].Damage == 1.25f && W.Options.Players[1].Damage == 1);
         Difficulty = 0;
         Press(Key.G); yield return 0; yield return 0;
         Check("no draft from an earlier match", Designer.IsOpen && Designer.Parts == 0 && !Designer.Dirty);
@@ -1238,14 +1248,14 @@ public sealed partial class Main : Node3D
         if (!_args.TryGetValue("scene", out var scene)) return;
         _testClock += delta; _frames++;
         if (scene is "ui" or "pad" or "net" or "share" or "update" or "updated") return;
-        if (scene == "stress")
+        if (scene is "stress" or "load")
         {
             if (_testClock < 2) return;
             if (delta > 0.0167) GD.Print($"  slow frame at {_testClock:0.00}s: {delta * 1000:0.0} ms, GCs {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}, last tick {_lastAdvance:0.0} ms");
             _times.Add(delta * 1000); _worst = Math.Max(_worst, W.Projectiles.Count);
-            if (_testClock < 12) return;
+            if (_testClock < (scene == "load" ? 22 : 12) && W.Winner < 0) return;
             _times.Sort();
-            GD.Print($"stress: {W.Entities.Count} units, up to {_worst} projectiles, frame ms avg {_times.Average():0.00} p99 {_times[(int)(_times.Count * .99)]:0.00} max {_times[^1]:0.00}, frames over 16.7 ms: {_times.Count(t => t > 16.7)} of {_times.Count}");
+            GD.Print($"{scene}: {W.Entities.Count(e => e.Kind is Kind.Unit or Kind.Hero && e.Team < World.Neutral)} units, up to {_worst} projectiles, frame ms avg {_times.Average():0.00} p99 {_times[(int)(_times.Count * .99)]:0.00} max {_times[^1]:0.00}, frames over 16.7 ms: {_times.Count(t => t > 16.7)} of {_times.Count}");
             Shoot();
         }
         else if (_testClock > float.Parse(_args.GetValueOrDefault("wait", "0.6"))) Shoot();

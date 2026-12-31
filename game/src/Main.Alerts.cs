@@ -44,7 +44,7 @@ public sealed partial class Main
         var own = W.Entities.Where(e => e.Team == Me && (e.IsBuilding || e.Kind == Kind.Worker)).ToList();
         foreach (var foe in W.Entities)
         {
-            if (foe.Team != 1 - Me || foe.Mounts.Length == 0 || !foe.Mobile || !W.CanSee(Me, foe)) continue;
+            if (foe.Team >= World.Neutral || W.Allied(foe.Team, Me) || foe.Mounts.Length == 0 || !foe.Mobile || !W.CanSee(Me, foe)) continue;
             if (own.Where(o => NVec.Distance(o.Pos, foe.Pos) < SightedRange).MinBy(o => NVec.Distance(o.Pos, foe.Pos) + (o.IsBuilding ? 0 : 4)) is not { } near) continue;
             // While enemies stay around a place, or are in view there, it is not news.
             int known = _sighted.FindIndex(s => NVec.Distance(s.at, foe.Pos) < PlaceSize);

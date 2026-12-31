@@ -166,29 +166,44 @@ public sealed class Bot
         _firstAttack = _rng.Range(270f, 390f); // time for a player to find their feet
         _shopping = _rng.Range(0.7f, 1.6f);
         var bases = w.Map.Spots.Where(s => s.Kind == "base").Select(s => s.Pos).ToList();
-        (_home, _enemy) = (bases[team], bases[1 - team]);
-        _muster = _home + (_enemy - _home) * 0.13f;
+        _home = bases[_t.Start]; _bases = bases;
+        Aim();
         var nodes = w.Map.Spots.Where(s => s.Kind is "carbon" or "silicon" && bases.All(b => Vector2.Distance(b, s.Pos) > 12)).Select(s => s.Pos).ToList();
         while (nodes.Count > 0)
         {
             var near = nodes.Where(p => Vector2.Distance(p, nodes[0]) < 10).ToList();
             var mid = near.Aggregate(Vector2.Zero, (a, p) => a + p) / near.Count;
-            (Vector2.Distance(mid, _home) < Vector2.Distance(mid, _enemy) ? _outposts : _enemyOutposts).Add(mid);
+            bool own = bases.All(b => b == _home || Vector2.Distance(mid, _home) < Vector2.Distance(mid, b));
+            (own ? _outposts : _enemyOutposts).Add(mid);
             nodes.RemoveAll(near.Contains);
         }
         _outposts.Sort((a, b) => Vector2.Distance(a, _home).CompareTo(Vector2.Distance(b, _home)));
     }
 
-    int Mirror => _t.Index == 0 ? 1 : -1;
+    readonly List<Vector2> _bases;
+    int _target = -1; // the player it goes for
+
+    /// <summary>Picks whom to attack: the nearest opponent still in the match with a base.</summary>
+    void Aim()
+    {
+        if (_target >= 0 && !_w.Teams[_target].Out && _w.Find(_w.Teams[_target].BaseId) != null) return;
+        var next = _w.Opponents(_t.Index).Where(t => _w.Find(t.BaseId) != null).OrderBy(t => Vector2.Distance(_bases[t.Start], _home)).ThenBy(t => t.Index).FirstOrDefault();
+        if (next == null || next.Index == _target) return;
+        _target = next.Index; _enemy = _bases[next.Start];
+        _muster = _home + (_enemy - _home) * 0.13f;
+        _failRoute = []; _baseFailed = false;
+    }
+
+    int Mirror => _t.Start % 2 == 0 ? 1 : -1;
     /// <summary>Where its orders go, if not straight into the world: for tests over a network.</summary>
     public Action<Command>? Divert { get; init; }
     void Do(Command c) { c.Team = _t.Index; if (Divert != null) Divert(c); else _w.Submit(c); }
     IEnumerable<Entity> Own(Kind k) => _w.Entities.Where(e => e.Team == _t.Index && e.Kind == k);
-    IEnumerable<Entity> Enemies => _w.Entities.Where(e => e.Team == 1 - _t.Index && e.Targetable && _w.CanSee(_t.Index, e));
+    IEnumerable<Entity> Enemies => _w.Entities.Where(e => e.Team < World.Neutral && e.Targetable && !_w.Allied(e.Team, _t.Index) && _w.CanSee(_t.Index, e));
 
     public void Step()
     {
-        if (_w.Winner >= 0 || _w.Options.Arena) return;
+        if (_w.Winner >= 0 || _w.Options.Arena || _t.Out) return;
         int phase = (_w.Tick + _t.Index * 7) % 30;
         if (phase == 0) Economy();
         if (phase == 6) Designs();
@@ -536,6 +551,7 @@ public sealed class Bot
 
     void Army()
     {
+        Aim();
         Remember();
         var army = Own(Kind.Unit).Where(e => e.Id != _scout).ToList();
         if (_scout != 0 && (_w.Find(_scout) is not { } sc || sc.Order.Type == OrderType.Idle)) _scout = 0;

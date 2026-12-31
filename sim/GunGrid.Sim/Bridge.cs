@@ -62,8 +62,11 @@ public sealed class Bridge(int port)
         public bool Arena { get; init; }
         /// <summary>Teams played by the built-in AI.</summary>
         public int[] Bots { get; init; } = [1];
-        /// <summary>Damage factor for each side.</summary>
-        public float[] Boost { get; init; } = [1, 1];
+        public string Map { get; init; } = GunGrid.Sim.Map.Small;
+        /// <summary>The side of each player; its length is the number of players.</summary>
+        public int[] Sides { get; init; } = [0, 1];
+        /// <summary>Damage factor for each player.</summary>
+        public float[]? Boost { get; init; }
         public int Team { get; init; }
         public int N { get; init; } = 1;
         public Command[] Commands { get; init; } = [];
@@ -108,9 +111,9 @@ public sealed class Bridge(int port)
         switch (r.Op)
         {
             case "reset":
-                if (r.Boost is not { Length: 2 } || r.Boost.Any(b => !(b is > 0 and <= 100))) throw new ArgumentException("boost must be two factors above 0");
-                _world = new World(new() { Seed = r.Seed, Arena = r.Arena, DamageBoost = r.Boost });
-                _bots = [.. r.Bots.Where(b => b is 0 or 1).Select(b => new Bot(_world, b, r.Seed))];
+                if (r.Boost != null && (r.Boost.Length != r.Sides.Length || r.Boost.Any(b => !(b is > 0 and <= 100)))) throw new ArgumentException("boost must be a factor above 0 for each player");
+                _world = new World(new() { Seed = r.Seed, Arena = r.Arena, Map = r.Map, Players = [.. r.Sides.Select((s, i) => new PlayerSetup(s, r.Boost?[i] ?? 1))] });
+                _bots = [.. r.Bots.Where(b => b >= 0 && b < r.Sides.Length).Select(b => new Bot(_world, b, r.Seed))];
                 return new { ok = true, size = _world.Map.Size, spots = _world.Map.Spots.Select(s => new { kind = s.Kind, x = s.Pos.X, y = s.Pos.Y, tier = s.Tier }) };
             case "observe":
                 return new { ok = true, state = Observer.Snapshot(_world, CheckTeam(r.Team)) };
@@ -135,7 +138,7 @@ public sealed class Bridge(int port)
         }
     }
 
-    static int CheckTeam(int t) => t is 0 or 1 ? t : throw new ArgumentException("team must be 0 or 1");
+    int CheckTeam(int t) => t >= 0 && t < _world.Teams.Length ? t : throw new ArgumentException($"team must be 0 to {_world.Teams.Length - 1}");
 }
 
 public static class MatchReport

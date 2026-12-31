@@ -14,8 +14,8 @@ public static class Pal
     /// <summary>The side this player has.</summary>
     public static int Mine;
     /// <summary>You are always cyan and the opponent red, whichever side you have. Rogues are magenta.</summary>
-    public static Color Team(int t) => t > 1 ? LMagenta : t == Mine ? LCyan : LRed;
-    public static Color TeamDark(int t) => t > 1 ? Magenta : t == Mine ? Cyan : Red;
+    public static Color Team(int t) => t >= World.Neutral ? LMagenta : t == Mine ? LCyan : LRed;
+    public static Color TeamDark(int t) => t >= World.Neutral ? Magenta : t == Mine ? Cyan : Red;
 
     public static Color Shot(DamageType d) => d switch
     {

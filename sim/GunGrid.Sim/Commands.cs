@@ -6,6 +6,8 @@ public enum CommandType
 {
     Move, AttackMove, Attack, Stop, Hold, Gather, Build, TrainWorker, Produce, CancelQueue,
     SaveDesign, Dismantle, EquipHero, Resurrect, Rally, AutoGroup, Pickup, OpenChest, Buy, Sell, Upgrade, Lock, Return, Sneak, Surrender, Group,
+    /// <summary>The player is gone and the AI goes on for them. Only the host of a multiplayer match gives it.</summary>
+    Leave,
 }
 
 /// <summary>One module in a submitted layout, referring to an owned module by uid.</summary>
@@ -33,6 +35,6 @@ public sealed class Command
 }
 
 /// <summary>Something that happened this tick, for graphics and sound only.</summary>
-public enum EventType { Shot, Hit, Explosion, Chain, Death, Built, Produced, Chest, Pickup, Deposit, Message, Crit }
+public enum EventType { Shot, Hit, Explosion, Chain, Death, Built, Produced, Chest, Pickup, Deposit, Message, Crit, PlayerOut }
 /// <remarks>Chain: Id is the unit the arc leaves, Parent the one it strikes. Explosion: Id is the unit hit directly, or 0.</remarks>
 public readonly record struct SimEvent(EventType Type, Vector2 A, Vector2 B, int Id = 0, int Team = -1, DamageType Damage = 0, string? Text = null, int Parent = 0);

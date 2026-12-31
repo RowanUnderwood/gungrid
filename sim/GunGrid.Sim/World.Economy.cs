@@ -123,7 +123,7 @@ public sealed partial class World
     }
 
     /// <summary>
-    /// What both base shops offer next. Without a flyer a side may be unable to break a defence on high ground, so the chance
+    /// What all base shops offer next. Without a flyer a side may be unable to break a defence on high ground, so the chance
     /// of one rises with every restock until the first has been offered. After that the pool decides alone.
     /// </summary>
     DropPool.Entry[] BaseStock()
@@ -157,7 +157,7 @@ public sealed partial class World
 
     void Execute(Command c)
     {
-        if (c.Team is < 0 or > 1 || !float.IsFinite(c.X) || !float.IsFinite(c.Y)) return;
+        if (c.Team < 0 || c.Team >= Teams.Length || Teams[c.Team].Out || !float.IsFinite(c.X) || !float.IsFinite(c.Y)) return;
         var t = Teams[c.Team];
         var pos = Vector2.Clamp(c.Pos, new(0.6f), new(Map.Size - 0.6f));
         switch (c.Type)
@@ -294,8 +294,12 @@ public sealed partial class World
                 break;
 
             case CommandType.Surrender:
-                if (Winner < 0 && !Options.Arena) { Winner = 1 - c.Team; Surrendered = c.Team; }
+                if (Winner >= 0 || Options.Arena) break;
+                t.GaveUp = true; Surrendered = c.Team;
+                CheckSides();
                 break;
+
+            case CommandType.Leave: t.Human = false; break;
 
             case CommandType.Rally:
                 foreach (var e in Mine(c, e => e.IsBuilding)) e.Rally = pos;

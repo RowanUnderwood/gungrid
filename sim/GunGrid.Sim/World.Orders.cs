@@ -247,7 +247,7 @@ public sealed partial class World
         Entity? near = null; float best = float.MaxValue;
         foreach (var o in Near(at, r))
         {
-            if (o.Team != 1 - e.Team || o.Mounts.Length == 0 || !o.Done || !CanSee(e.Team, o) || !CanHurt(o, e)) continue;
+            if (o.Team >= Neutral || Allied(o.Team, e.Team) || o.Mounts.Length == 0 || !o.Done || !CanSee(e.Team, o) || !CanHurt(o, e)) continue;
             float d = Vector2.DistanceSquared(o.Pos, at);
             if (d < best) { best = d; near = o; }
         }
@@ -338,7 +338,8 @@ public sealed partial class World
 
     Vector2? StepGather(Entity e, ref float stop)
     {
-        var home = Find(Teams[e.Team].BaseId);
+        // A player whose base has fallen, but not the team mate's, still has the depots.
+        var home = Find(Teams[e.Team].BaseId) ?? DropOffs(e.Team).MinBy(d => EdgeDistance(e, d));
         if (home == null) { Finish(e); return null; }
         if (e.Cargo > 0)
         {

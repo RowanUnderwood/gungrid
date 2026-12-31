@@ -9,6 +9,8 @@ using GunGrid.Sim;
 // GunGrid.Headless record [seed] [folder]                  AI against AI, written as a match log
 // GunGrid.Headless replay file [--from s] [--to s] [--step s]   runs a match log again; with a window, prints it in detail
 // GunGrid.Headless bait                                    one fast unit teases idle units toward a larger force, as in playtest 49958
+// GunGrid.Headless map [name]                              prints a map as text
+// GunGrid.Headless load [sides] [seed] [minutes]           time per tick with an AI for each player, such as 0011 or 01234567
 // GunGrid.Headless serve [port]                            playtest bridge
 string mode = args.ElementAtOrDefault(0) ?? "batch";
 int Int(int i, int fallback) => int.TryParse(args.ElementAtOrDefault(i), out int v) ? v : fallback;
@@ -41,7 +43,7 @@ if (mode == "replay")
     bool Inside() => from >= 0 && w.Seconds >= from && w.Seconds <= to;
     string Name(Entity e) => e.Kind == Kind.Unit || e.Kind == Kind.Turret ? e.Design!.Name : e.Kind.ToString();
     w.Executing += c => { if (Inside()) Console.WriteLine($"{w.Seconds:0.0} {r.Players[c.Team]} {c.Type}{(c.Queue ? "+" : "")} {c.Text} units {c.Units.Length}{(c.Target != 0 && w.Find(c.Target) is { } t ? $" target {Name(t)}" : "")}{(c.X != 0 || c.Y != 0 ? $" at {c.X:0},{c.Y:0}" : "")}{(c.Arg != 0 ? $" arg {c.Arg}" : "")}"); };
-    w.Died += e => { if (Inside() && e.Targetable) Console.WriteLine($"{w.Seconds:0.0} died: {(e.Team < 2 ? r.Players[e.Team] : "Rogue")} {Name(e)} at {e.Pos.X:0},{e.Pos.Y:0}"); };
+    w.Died += e => { if (Inside() && e.Targetable) Console.WriteLine($"{w.Seconds:0.0} died: {(e.Team < World.Neutral ? r.Players[e.Team] : "Rogue")} {Name(e)} at {e.Pos.X:0},{e.Pos.Y:0}"); };
     int bad = MatchLog.Replay(r, w, _ =>
     {
         log.Step(); Notes();
@@ -69,6 +71,48 @@ if (mode == "idle")
 }
 
 if (mode == "bait") { Bait.Run(); return; }
+
+if (mode == "load")
+{
+    int[] sides = [.. (args.ElementAtOrDefault(1) ?? "0123").Select(c => c - '0')];
+    string map = sides.Length == 2 ? Map.Small : sides.Length <= 4 ? Map.Large : Map.Load;
+    for (int warm = 1; warm >= 0; warm--) // a short match first, so that the compiler is done
+    {
+        var w = new World(new() { Seed = (ulong)Int(2, 1), Map = map, Players = [.. sides.Select(s => new PlayerSetup(s))] });
+        var bots = sides.Select((_, i) => new Bot(w, i, w.Options.Seed)).ToArray();
+        float minutes = warm == 1 ? 6 : Int(3, 20);
+        var rows = new List<(double all, double bots, double vision, double units, double paths, double shots, int fields, int count, int tick, int gc)>();
+        double Ms(long t) => t * 1000.0 / Stopwatch.Frequency;
+        while (w.Winner < 0 && w.Seconds < minutes * 60)
+        {
+            var p = w.Profile = new Profile(); int gc = GC.CollectionCount(0);
+            long a = Stopwatch.GetTimestamp(); foreach (var b in bots) b.Step();
+            long c = Stopwatch.GetTimestamp(); long botPaths = p.Paths;
+            w.Step(); long d = Stopwatch.GetTimestamp();
+            rows.Add((Ms(d - a), Ms(c - a), Ms(p.Vision), Ms(p.Units - (p.Paths - botPaths)), Ms(p.Paths), Ms(p.Shots), p.Fields, w.Entities.Count(e => e.Kind is Kind.Unit or Kind.Hero && e.Team < World.Neutral), w.Tick, GC.CollectionCount(0) - gc));
+        }
+        if (warm == 1) continue;
+        double At(IEnumerable<double> v, double q) { var l = v.Order().ToList(); return l[Math.Min(l.Count - 1, (int)(l.Count * q))]; }
+        Console.WriteLine($"{sides.Length} players on {map}, seed {w.Options.Seed}, {w.Seconds / 60:0.0} min, winner {w.Winner}, most units {rows.Max(r => r.count)}, most path fields in a tick {rows.Max(r => r.fields)}");
+        Console.WriteLine($"  ms per tick        average      p99    worst    over 8 ms   over 16 ms  (of {rows.Count})");
+        void Line(string n, Func<(double all, double bots, double vision, double units, double paths, double shots, int fields, int count, int tick, int gc), double> f) =>
+            Console.WriteLine($"  {n,-16}{rows.Average(f),10:0.00}{At(rows.Select(f), 0.99),9:0.00}{rows.Max(f),9:0.0}{rows.Count(r => f(r) > 8),13}{rows.Count(r => f(r) > 16),13}");
+        Line("everything", r => r.all); Line("AIs", r => r.bots); Line("without AIs", r => r.all - r.bots); Line("vision", r => r.vision); Line("units", r => r.units); Line("paths", r => r.paths); Line("shots", r => r.shots);
+        Console.WriteLine("  worst: " + string.Join("; ", rows.OrderByDescending(r => r.all).Take(5).Select(r => $"{r.tick / 1800f:0.0} min {r.all:0.0} (AI {r.bots:0.0}, paths {r.paths:0.0} for {r.fields}, units {r.units:0.0}, gc {r.gc})")));
+    }
+    return;
+}
+
+if (mode == "map")
+{
+    // The map as text: . ground, : rough, ~ water, # rock, / ramp, ^ high ground; B base, C S nodes, 1 2 3 chests, $ shop.
+    var m = Map.Named(args.ElementAtOrDefault(1) ?? Map.Large);
+    for (int y = 0; y < m.Size; y++)
+        Console.WriteLine(string.Concat(Enumerable.Range(0, m.Size).Select(x => m.Spots.FirstOrDefault(s => (int)s.Pos.X == x && (int)s.Pos.Y == y) is { } s
+            ? s.Kind switch { "base" => 'B', "carbon" => 'C', "silicon" => 'S', "shop" => '$', _ => (char)('0' + s.Tier) }
+            : m.Terrain[m.Index(x, y)] switch { Terrain.Rough => ':', Terrain.Water => '~', Terrain.Rock => '#', Terrain.Ramp => '/', _ => m.Height[m.Index(x, y)] > 0 ? '^' : '.' })));
+    return;
+}
 
 if (mode == "siege")
 {
@@ -137,7 +181,7 @@ Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1
 if (args.ElementAtOrDefault(3) is { } path) File.WriteAllLines(path, lines);
 int W(int t) => results.Count(r => r.winner == t);
 var times = results.Select(r => r.minutes).Order().ToList();
-Console.WriteLine($"{count} matches: team0 {W(0)}, team1 {W(1)}, draw {W(2)}, timeout {W(-1)}");
+Console.WriteLine($"{count} matches: team0 {W(0)}, team1 {W(1)}, draw {W(World.Draw)}, timeout {W(-1)}");
 Console.WriteLine($"length min/median/max: {times[0]:0.0} / {times[count / 2]:0.0} / {times[^1]:0.0} min; {results.Average(r => r.ms) / 1000:0.0} s of CPU each");
 string Mid(IEnumerable<float> v) { var l = v.Where(x => x > 0).Order().ToList(); return l.Count == 0 ? "-" : $"{l[l.Count / 10]:0.0}/{l[l.Count / 2]:0.0}/{l[l.Count * 9 / 10]:0.0} ({l.Count})"; }
 var all = notes.SelectMany(n => n.teams).ToList();
