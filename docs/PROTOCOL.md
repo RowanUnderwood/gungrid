@@ -22,6 +22,7 @@ Fields: `type`, `units` (ids), `target` (id), `x`, `y`, `arg`, `text`, `grid`, `
 - `lock`: `units` with a Siege Anchor, `arg` 1 to lock and 0 to free
 - `return`: `units` fall back to the nearest base or depot; those carrying modules take them to the main base
 - `sneak`: `units` move to `x`, `y` together without firing and wait there for the next order
+- `group`: `units` form control group `arg` (1 to 10); `target` 1 adds to it instead of replacing it. Idle members near each other help each other
 - `surrender`: the other side wins
 - `resurrect`: puts the hero in the main base queue
 - `produce`: `units` factories, `arg` design id; goes to the factory that will finish first
