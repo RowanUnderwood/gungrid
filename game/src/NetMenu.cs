@@ -238,6 +238,7 @@ public sealed class NetMenu(Main m)
         Keys(ui, l, 225, "0123456789.:");
         ui.Text(l + 64, 247, "Over the internet: the host's internet\naddress.", Pal.Grey);
         News(ui, 272);
+        if ((_news.StartsWith("The host has version") || _found.Any(f => !f.Fits(Main.Version))) && ui.Button(new(cx + 48, 308, 110, 18), "CHECK FOR UPDATES", colour: Pal.LGreen)) { Leave(); m.Updates.Open(); return; }
         if (ui.Button(new(cx - 40, 308, 80, 18), "BACK")) Back();
     }
 

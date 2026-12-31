@@ -33,6 +33,8 @@ public sealed partial class Main : Node3D
     bool _panning, _miniDrag;
     public ulong Seed = 1;
     static readonly Dictionary<string, string> _args = [];
+    public static string? Arg(string name) => _args.GetValueOrDefault(name);
+    public UpdateMenu Updates = null!;
 
     public override void _Ready()
     {
@@ -45,13 +47,13 @@ public sealed partial class Main : Node3D
         Pad = new Pad(this);
         var layer = new CanvasLayer(); AddChild(layer);
         Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click"), Reword = Reword, Top = u => { Pad.Hints(u); if (Pad.Drives && !Pad.Wheel.IsOpen) u.Pointer(); } }; layer.AddChild(Ui);
-        Net = new NetMenu(this);
+        Net = new NetMenu(this); Updates = new UpdateMenu(this);
         Sharing = new Share(LogFolder(), _args.GetValueOrDefault("relay", ShareAddress.Relay));
         Hud = new Hud(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
         GetWindow().MinSize = new(640, 360);
         Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
         if (_args.ContainsKey("scene")) TestSetup();
-        else { LoadSettings(); if (_shareData) Sharing.Send(); if (OnSteamDeck()) DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen); }
+        else { LoadSettings(); Updates.Started(); if (_shareData) Sharing.Send(); if (OnSteamDeck()) DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen); }
     }
 
     // ---------------------------------------------------------------- settings
@@ -97,7 +99,7 @@ public sealed partial class Main : Node3D
     {
         if (_args.TryGetValue("logs", out var asked)) return asked;
         if (OS.HasFeature("editor")) return Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", "playtests"));
-        string beside = Path.GetDirectoryName(OS.GetExecutablePath())!;
+        string beside = Path.GetDirectoryName(UpdateMenu.Program)!;
         for (var d = new DirectoryInfo(beside); d.Parent != null; d = d.Parent)
             if (d.Name == "build" && Directory.Exists(Path.Combine(d.Parent.FullName, "sim"))) return Path.Combine(d.Parent.FullName, "playtests");
         return Path.Combine(beside, "playtests");
@@ -147,6 +149,7 @@ public sealed partial class Main : Node3D
 
     public override void _Process(double delta)
     {
+        Updates.Step();
         float dt = (float)Math.Min(delta, 0.1);
         Pad.Process(dt);
         Net.Process();
@@ -269,7 +272,7 @@ public sealed partial class Main : Node3D
     /// <summary>One step back out of whatever is open; with nothing open, drops the selection.</summary>
     public void Back()
     {
-        if (!Playing) { if (Net.IsOpen) Net.Back(); else if (_dataOpen) _dataOpen = false; else _settingsOpen = HelpOpen = false; return; }
+        if (!Playing) { if (Updates.IsOpen) Updates.Back(); else if (Net.IsOpen) Net.Back(); else if (_dataOpen) _dataOpen = false; else _settingsOpen = HelpOpen = false; return; }
         if (Plans.IsOpen) Plans.Close();
         else if (Designer.IsOpen) Designer.OnKey(Key.Escape);
         else if (Cursor != Mode.None) Cursor = Mode.None;
@@ -641,6 +644,7 @@ public sealed partial class Main : Node3D
             if (ui.Button(new(cx - 40, 318, 80, 18), "BACK")) _settingsOpen = false;
             return;
         }
+        if (Updates.IsOpen) { Updates.Draw(ui); return; }
         if (Net.IsOpen) { Net.Draw(ui); return; }
         if (HelpOpen)
         {
@@ -655,6 +659,7 @@ public sealed partial class Main : Node3D
         if (Item("DESIGN ARENA", "Every module unlocked. Design units and fight them right away.")) Start(true);
         if (Item("HOW TO PLAY")) HelpOpen = true;
         if (Item("SETTINGS")) _settingsOpen = true;
+        if (Item("CHECK FOR UPDATES", "Asks GitHub whether there is a newer version. You decide whether to install it.")) Updates.Open();
         if (Item("QUIT")) GetTree().Quit();
         ui.Text(cx - 80, at + 6, $"Seed {Seed}", Pal.Grey);
         if (ui.Button(new(cx + 40, at + 2, 40, 15), "ROLL")) Seed = (ulong)GD.RandRange(1, 99999);
@@ -718,8 +723,9 @@ public sealed partial class Main : Node3D
         if (scene == "ui") { Start(true); _script = UiTest(); return; }
         if (scene == "pad") { Start(true); int bad = 0; _script = Only(); return; IEnumerator<int> Only() { foreach (var _ in PadTest((what, ok) => { GD.Print($"{(ok ? "ok  " : "FAIL")} {what}"); if (!ok) bad++; })) yield return 0; GD.Print(bad == 0 ? "PAD TEST PASSED" : $"PAD TEST FAILED: {bad}"); Shoot(); } }
         if (scene == "share") { _script = ShareTest(); return; }
+        if (scene is "update" or "updated") { _script = UpdateTest(scene == "updated"); return; }
         if (scene == "net") { _script = NetTest(); return; }
-        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; HelpOpen = _args.GetValueOrDefault("open") == "help"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; HelpOpen = _args.GetValueOrDefault("open") == "help"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); if (_args.GetValueOrDefault("open") == "update") Updates.Open(); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
         Start(scene is "arena" or "stress");
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
         if (scene == "stress")
@@ -1231,7 +1237,7 @@ public sealed partial class Main : Node3D
     {
         if (!_args.TryGetValue("scene", out var scene)) return;
         _testClock += delta; _frames++;
-        if (scene is "ui" or "pad" or "net" or "share") return;
+        if (scene is "ui" or "pad" or "net" or "share" or "update" or "updated") return;
         if (scene == "stress")
         {
             if (_testClock < 2) return;

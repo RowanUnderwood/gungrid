@@ -16,7 +16,7 @@ Get the newest version from the **[Releases page](https://github.com/RowanUnderw
 
 **Steam Deck:** in desktop mode, download the file, right-click it and choose *Extract*. In Steam: *Games > Add a Non-Steam Game > Browse*, pick `GunGrid.x86_64`. Then start it from Steam, also in Gaming Mode; started any other way, the controls act as a mouse. Pick the *Gamepad with Mouse Trackpad* layout if you want the touchpad as a pointer.
 
-**New version:** unpack it over the old one, or into a new folder. In a new folder it starts with fresh settings.
+**New version:** *Check for updates* in the main menu (from 0.1.3 on) downloads the newest version, puts it in place and restarts the game. Settings and match logs stay. The game asks GitHub only when you press it. By hand: unpack the new version over the old one.
 
 ## Play
 **Skirmish vs AI** is the full game. **Multiplayer** is the same against another player. **Design Arena** unlocks every module so you can design units and fight them at once. Controls are under *How to play* and in the menu during a match. F11 switches full screen.
@@ -88,6 +88,7 @@ python tools/playtest/client.py 1                                               
 python tools/shots.py name --scene=game --seconds=120 --autoplay                    # screenshot + palette check
 "$GODOT" --path game -- --scene=ui                                                  # interface test
 bash tools/nettest.sh 60                                                            # multiplayer match between two copies of the game
+python tools/updatetest.py UNPACKED_GAME PACKAGE                                     # update a real build through its menu
 "$GODOT" --path game -- --scene=pad                                                 # its controller part only
 ```
 `--scene=stress` runs 200 units with over 2,000 projectiles and prints frame times. `tools/shots.py` needs Pillow. `--pad=xbox|ps5|deck` with `--at=X,Y` or `--wheel=commands|general|groups|designer --pick=0..7` shows the controller interface. Button pictures: Kenney's Input Prompts Pixel 16x (CC0), made with `tools/glyphs.py`.

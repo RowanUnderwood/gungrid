@@ -235,4 +235,33 @@ public sealed partial class Main
         Finish();
         void Finish() { GD.Print(bad == 0 ? $"NET TEST PASSED ({_args["role"]})" : $"NET TEST FAILED ({_args["role"]}): {bad}"); Net.Leave(); EndLog(); GetTree().Quit(); }
     }
+
+    /// <summary>--scene=update --feed=ADDRESS: updates through the menu and restarts as --scene=updated. tools/updatetest.py checks the outcome.</summary>
+    IEnumerator<int> UpdateTest(bool after)
+    {
+        if (after)
+        {
+            Updates.Started();
+            string left = Path.Combine(Path.GetDirectoryName(UpdateMenu.Program)!, ".update");
+            for (ulong end = Time.GetTicksMsec() + 20000; Directory.Exists(left) && Time.GetTicksMsec() < end;) yield return 0;
+            File.WriteAllText(_args["out"], $"restarted {Version}, {(Directory.Exists(left) ? "old files left" : "clean")}");
+            GetTree().Quit(); yield break;
+        }
+        yield return 0; yield return 0;
+        foreach (var _ in Press("CHECK FOR UPDATES")) yield return 0;
+        while (Updates.Updater.Busy) yield return 0;
+        yield return 0; yield return 0;
+        if (Updates.Updater.State == GunGrid.Net.UpdateState.Available) foreach (var _ in Press("UPDATE AND RESTART")) yield return 0;
+        while (Updates.Updater.Busy) yield return 0;
+        // When it is in place, Step starts the new version and ends this one.
+        if (Updates.Updater.State != GunGrid.Net.UpdateState.Ready) { File.WriteAllText(_args["out"], $"{Updates.Updater.State}: {Updates.Updater.Problem}"); GetTree().Quit(); }
+        while (true) yield return 0;
+
+        IEnumerable<int> Press(string label)
+        {
+            if (Ui.Find(label) is not { } at) yield break;
+            Ui.Feed(new InputEventMouseMotion { Position = at }); yield return 0;
+            Ui.Feed(new InputEventMouseButton { Position = at, ButtonIndex = MouseButton.Left, Pressed = true }); Ui.Feed(new InputEventMouseButton { Position = at, ButtonIndex = MouseButton.Left }); yield return 0; yield return 0;
+        }
+    }
 }

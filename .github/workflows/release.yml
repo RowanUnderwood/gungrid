@@ -5,7 +5,7 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
-    paths: [".github/workflows/release.yml", "tools/export.sh", "tools/nettest.sh", "tools/share/**", "game/export_presets.cfg", "game/project.godot"]
+    paths: [".github/workflows/release.yml", "tools/export.sh", "tools/nettest.sh", "tools/updatetest.py", "tools/share/**", "game/export_presets.cfg", "game/project.godot"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -82,6 +82,8 @@ jobs:
           ls GunGrid
       - name: Play a match between two copies
         run: HEADLESS=1 bash tools/nettest.sh 40 "$PWD/try/GunGrid/${{ matrix.file }}"
+      - name: Update it through its menu
+        run: python tools/updatetest.py try/GunGrid downloads/*-${{ matrix.target }}.*
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "match-${{ matrix.target }}", path: build/nettest }

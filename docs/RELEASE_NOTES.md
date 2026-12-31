@@ -8,6 +8,9 @@ Prototype for playtesting. **Both players of a multiplayer match need the same v
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
 
+New in 0.1.3:
+- *Check for updates* in the main menu: the game downloads the newest version, puts it in place and restarts. This version still has to be installed by hand.
+
 New in 0.1.2, from the first playtest:
 - Idle units no longer run after every enemy they see. They stay near their post, and nearby members of their control group help.
 - HOLD (D): stand and fire, never chase. It lights up while it is on.
