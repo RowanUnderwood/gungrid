@@ -295,9 +295,7 @@ public sealed class Pad
                 int at = sites.FindIndex(e => m.Sel.Count == 1 && m.Sel.Contains(e.Id));
                 m.Select([sites[(at + 1) % sites.Count].Id]); m.Centre(m.Selected);
                 break;
-            case JoyButton.DpadRight:
-                if (m.LastAlert is { } spot) m.View!.Focus = spot; else m.Hud.Say("No attacks so far");
-                break;
+            case JoyButton.DpadRight: m.GoToAlert(); break;
         }
     }
 

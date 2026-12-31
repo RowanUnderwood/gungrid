@@ -123,7 +123,7 @@ public sealed partial class Main : Node3D
         if (arena) GiveArenaModules();
         else if (net == null) _bots.Add(new Bot(W, 1, Seed));
         Sel.Clear(); Groups.Clear(); _idleSince.Clear(); Cursor = Mode.None; Paused = ShopOpen = false; _acc = 0;
-        Designer.Reset(); Plans.Close(); Hud.Reset(); LastAlert = null; _alertTick = -1000;
+        Designer.Reset(); Plans.Close(); Hud.Reset(); ResetAlerts();
         if (W.Find(My.BaseId) is { } b) View.Focus = b.Pos + (b.Pos.Y > b.Pos.X ? new NVec(3, -3) : new NVec(-3, 3)); // toward the middle of the map
         _heroGroup = 1;
         if (My.HeroId != 0) { Group(1).Add(My.HeroId); Select([My.HeroId]); }
@@ -209,22 +209,9 @@ public sealed partial class Main : Node3D
             };
             if (s != null) Sfx.Play(s, vol);
         }
+        WatchForEnemies();
         if (before < 0 && W.Winner >= 0) { Pad.Wheel.Close(); Designer.Close(); ShopOpen = false; Cursor = Mode.None; }
         if (before < 0 && W.Winner >= 0) Sfx.Play(W.Winner == Me ? "win" : "lose");
-    }
-
-    /// <summary>Where the player was last attacked out of view.</summary>
-    public NVec? LastAlert; int _alertTick, _alertSeen;
-    void Alert(Entity e)
-    {
-        if (_alertSeen == W.Tick) return; // one look per tick is enough in a large battle
-        _alertSeen = W.Tick;
-        if (new Rect2(Vector2.Zero, Ui.Size).HasPoint(View!.ScreenOf(e))) return;
-        LastAlert = e.Pos;
-        if (!Pad.Active || W.Tick - _alertTick < 10 * World.TicksPerSecond) return;
-        _alertTick = W.Tick;
-        Hud.Say((e.IsBuilding ? "Base under attack" : "Units under attack") + $" ({Pad.Name(Btn.Pad)} right: go there)");
-        Pad.Shake(0.3f, 0.2f, 0.25f);
     }
 
     readonly Dictionary<int, int> _idleSince = [];
@@ -249,6 +236,7 @@ public sealed partial class Main : Node3D
         int[] ids = [.. units];
         if (!add) Group(n).Clear();
         Group(n).UnionWith(ids);
+        Send(new() { Type = CommandType.Group, Units = ids, Arg = n, Target = add ? 1 : 0 }); // the rules let members help each other
         foreach (var (k, g) in Groups) if (k != n && (n == 1 || k == 1)) g.ExceptWith(ids);
         if (My.HeroId != 0) _heroGroup = Groups.Where(g => g.Value.Contains(My.HeroId)).Select(g => g.Key).DefaultIfEmpty(0).Min();
     }
@@ -327,6 +315,7 @@ public sealed partial class Main : Node3D
             if (e.Team != Me) continue;
             if (e.IsBuilding && e.Rally is { } r) View!.Marker(r, 0.35f, Pal.LGreen);
             if (e.Mounts.Length > 0 && ranged++ < 4) View!.Circle(e.Pos, e.Mounts.Max(g => g.Range), Pal.Grey);
+            if (e.Mobile && e.Kind != Kind.Worker && e.Order.Type == OrderType.Hold) View!.Marker(e.Pos, e.Radius + 0.35f, Pal.White);
             if (e.Mobile && e.Order.Type is OrderType.Move or OrderType.AttackMove or OrderType.Sneak && !e.Order.Arrived) View!.Marker(e.Order.Pos, 0.15f, e.Order.Type switch { OrderType.Move => Pal.LGreen, OrderType.Sneak => Pal.LCyan, _ => Pal.LRed });
         }
         foreach (var (at, until, c) in _pings) { float left = (float)(until - Time.GetTicksMsec()) / 400f; if (left > 0) View!.Marker(at, 0.15f + left * 0.5f, c); }
@@ -422,7 +411,7 @@ public sealed partial class Main : Node3D
                     return;
                 case Mode.Spawn when SpawnDesign != null:
                     var spawned = W.SpawnUnit(SpawnTeam, SpawnDesign, ground, SpawnTeam == 0 ? -0.78f : 2.3f);
-                    if (SpawnTeam == Me) Group(1).Add(spawned.Id);
+                    if (SpawnTeam == Me) Assign([spawned.Id], 1, true); else spawned.Groups = 1 << 1;
                     Sfx.Play("place");
                     if (!b.ShiftPressed) Cursor = Mode.None;
                     return;
@@ -543,6 +532,7 @@ public sealed partial class Main : Node3D
             case Key.F1: case Key.Space: if (My.HeroId != 0) { Select([My.HeroId]); if (key == Key.Space || k.ShiftPressed) Centre(Selected); } return;
             case Key.F2: Select(W.Entities.Where(e => e.Team == Me && e.Kind == Kind.Unit).Select(e => e.Id)); return;
             case Key.F4: SelectIdle(); return;
+            case Key.Tab: GoToAlert(); return;
             case Key.F11: Borderless(); return;
             case Key.F3: Select(W.Entities.Where(e => e.Team == Me && e.Kind == Kind.Factory).Select(e => e.Id)); return;
         }
@@ -595,7 +585,8 @@ public sealed partial class Main : Node3D
         "G  design units    B  shop    T  slow-mo in designer\n" +
         "Space  hero   F2  army   F3  factories   F4  idle workers\n" +
         "A  attack-move    R  retreat    Q  sneak (cloaked units)\n" +
-        "P  pause    F11  full screen\n\n" +
+        "S  stop    D  hold: stand and fire, never chase\n" +
+        "Tab  go to the last warning    P  pause    F11  full screen\n\n" +
         "1. Workers gather on their own. Build a factory (W).\n" +
         "2. Press G and design a unit from your modules.\n" +
         "3. Send the hero to guarded chests, then bring loot home.\n" +
@@ -614,7 +605,7 @@ public sealed partial class Main : Node3D
             Row(N(Btn.Y), "attack-move", "D-pad up", "hero") +
             Row(N(Btn.B), "back, deselect", "down", "idle workers") +
             Row(N(Btn.LB) + ", " + N(Btn.RB), "all, visible army", "left", "base, factories") +
-            Row(N(Btn.RT), "command wheel", "right", "last attack") +
+            Row(N(Btn.RT), "command wheel", "right", "last warning") +
             Row(N(Btn.LT), "add, queue, several", N(Btn.View), "designer") +
             Row($"{N(Btn.LT)} + {N(Btn.RT)}", "group wheel", $"{N(Btn.LT)} + {N(Btn.View)}", "shop") + "\n" +
             Help[Help.IndexOf("1. Workers", StringComparison.Ordinal)..].Replace(" (W)", "").Replace("Press G and design", "Design").Replace(" (V)", "");
@@ -728,7 +719,7 @@ public sealed partial class Main : Node3D
         if (scene == "pad") { Start(true); int bad = 0; _script = Only(); return; IEnumerator<int> Only() { foreach (var _ in PadTest((what, ok) => { GD.Print($"{(ok ? "ok  " : "FAIL")} {what}"); if (!ok) bad++; })) yield return 0; GD.Print(bad == 0 ? "PAD TEST PASSED" : $"PAD TEST FAILED: {bad}"); Shoot(); } }
         if (scene == "share") { _script = ShareTest(); return; }
         if (scene == "net") { _script = NetTest(); return; }
-        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
+        if (scene == "menu") { _settingsOpen = _args.GetValueOrDefault("open") == "settings"; HelpOpen = _args.GetValueOrDefault("open") == "help"; _dataOpen = _args.GetValueOrDefault("open") == "data"; if (_args.GetValueOrDefault("open") is "net" or "join" or "host") Net.Show(_args["open"]); GetTree().CreateTimer(0.5).Timeout += Shoot; return; }
         Start(scene is "arena" or "stress");
         if (_args.ContainsKey("autoplay")) { _bots.Add(new Bot(W, 0, Seed)); View!.Reveal = _args.ContainsKey("reveal"); }
         if (scene == "stress")
@@ -1051,6 +1042,12 @@ public sealed partial class Main : Node3D
         Check("a unit in group 3 has left group 1", Group(1).Count == 0);
         Press(Key.Key1, ctrl: true); yield return 0;
         Check("and leaves group 3 when it comes back", Group(1).Count == 1 && Group(3).Count == 0);
+        yield return 0; Skip(0.1f);
+        Check("the rules know the group", Selected.First().Groups == 1 << 1);
+        Press(Key.D); yield return 0; yield return 0; Skip(0.1f);
+        Check("D holds", Selected.First().Order.Type == OrderType.Hold);
+        void Picture(string name) { if (_args.TryGetValue("shots", out var into) && DisplayServer.GetName() != "headless") GetViewport().GetTexture().GetImage().SavePng(Path.Combine(into, name + ".png")); }
+        yield return 0; yield return 0; Picture("hold"); Paused = true; yield return 0; yield return 0; Picture("paused"); Paused = false; yield return 0;
         foreach (var _ in Click(new(200, 200), MouseButton.Right)) yield return 0;
         Check("right-click moves", Selected.First().Order.Type == OrderType.Move);
         Press(Key.A); yield return 0;
@@ -1060,6 +1057,17 @@ public sealed partial class Main : Node3D
 
         Start(false); yield return 0;
         Check("the hero starts in group 1", Group(1).SetEquals([My.HeroId]));
+        // warnings, with mouse and keyboard
+        var post = W.Find(My.BaseId)!; View!.Focus = new(50, 20); yield return 0;
+        var raider = W.SpawnUnit(1, StressDesign(0), post.Pos + new NVec(9, 0)); raider.Hp = raider.MaxHp = 1e6f; raider.Cooldowns[0] = 1.5f;
+        Skip(0.8f); yield return 0;
+        Check("an enemy near the base is reported before it fires", LastAlert != null && _alertRank == Danger.Sighted && Alarms.Count == 1);
+        post.LastHitTick = 0; LastAlert = null; raider.Pos = post.Pos + new NVec(5, 0); Skip(4); yield return 0;
+        Check("an attack is reported", LastAlert != null && _alertRank > Danger.Sighted);
+        while (Time.GetTicksMsec() / 250 % 2 == 1) yield return 0; yield return 0; Picture("warning");
+        Press(Key.Tab); yield return 0;
+        Check("Tab goes there", NVec.Distance(View.Focus, LastAlert!.Value) < 1);
+        Start(false); yield return 0;
         var worker = W.Entities.First(e => e.Kind == Kind.Worker && e.Team == 0);
         Select([worker.Id]); yield return 0;
         Press(Key.Q); yield return 0;

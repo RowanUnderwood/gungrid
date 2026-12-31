@@ -6,6 +6,11 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **Connector groups:** a passive affects every weapon on the same connectors. The designer outlines the group under the mouse.
 - **Facing:** units turn to use a better side only if it adds at least 25% DPS after turn time.
 - **Workers:** four per node and side. Each one belongs to the nearest base or depot with explored nodes within 10 tiles and never moves to another site by itself; spare workers wait beside it. Buildings keep 2 tiles away from nodes.
+- **Workers in danger:** at an expansion (over 14 tiles from the main base) they run toward the main base when an armed enemy in view comes within 7 tiles, and return after 5 quiet seconds. At the main base only a worker that was hit runs, so one raider cannot stop the whole income. An order gives them courage for 5 seconds; on STOP, HOLD or a move they never run. Depots have 800 health.
+- **Idle units** start a fight only with enemies within their longest gun range + 1.5 tiles and follow at most 5 tiles from their post, so they cannot be lured away one by one. Against guns that far outrange them it is 9.
+- **Groups help:** idle members of the same control group within 8 tiles join in, as long as the enemy stays where the unit that called can fight it. Calling them further made baiting work again (`GunGrid.Headless bait`). HOLD and SNEAK do not join.
+- **Attack-moving units** go for everything in sight, but shoot workers only in passing. Chasing them takes an order.
+- **Warnings** (screen only): what is under attack, and armed enemies within 12 tiles of a building or worker, when outside the view. Tab or D-pad right goes there.
 - **Factories:** tiers 2 and 3 are upgrades (250/150 and 450/350). Higher tiers work 25% and 50% faster. Build time is the sum of the modules: body 6 s, weapon 4, passive 3, connector 2.
 - **Ramps:** the lower half is open from the side, the upper half only from high ground.
 - **High ground:** ground units cannot see up onto higher ground, so they cannot shoot at it either, unless a team mate sees it: a flyer, a unit on a ramp, or one with a Sensor Mast. Shots at ground units standing higher do 15% less damage. There is no bonus for shooting down.

@@ -11,16 +11,16 @@ public sealed class Hud(Main m)
 
     public const int BarH = 76;
     const int MiniW = 148;
-    readonly List<(string text, ulong until)> _log = [];
+    readonly List<(string text, ulong until, Color colour)> _log = [];
     readonly List<Cmd> _cmds = [];
     ImageTexture? _mini; Map? _miniMap; int _miniNext;
     Vector2 _size = new(640, 360);
 
     public void Reset() { _log.Clear(); _mini = null; _miniNext = 0; }
-    public void Say(string s)
+    public void Say(string s, Color? colour = null)
     {
         _log.RemoveAll(l => l.text == s);
-        _log.Add((s, Time.GetTicksMsec() + 5000));
+        _log.Add((s, Time.GetTicksMsec() + 5000, colour ?? Pal.White));
         if (_log.Count > 5) _log.RemoveAt(0);
     }
 
@@ -82,7 +82,7 @@ public sealed class Hud(Main m)
         ui.Panel(new(_size.X - 150, y, 150, BarH));
         BuildCommands(sel);
         Card(ui);
-        for (int i = 0; i < _log.Count; i++) if (_log[i].until > Time.GetTicksMsec()) ui.Text(6, y - 12 - (_log.Count - 1 - i) * 10, _log[i].text, Pal.White);
+        for (int i = 0; i < _log.Count; i++) if (_log[i].until > Time.GetTicksMsec()) ui.Text(6, y - 12 - (_log.Count - 1 - i) * 10, _log[i].text, _log[i].colour);
         if (m.W.Options.Arena) ArenaPanel(ui);
         else if (m.ShopOpen) Shop(ui);
         if (m.Cursor != Main.Mode.None)
@@ -165,6 +165,11 @@ public sealed class Hud(Main m)
             float s = e.IsBuilding ? 3 : 2;
             ui.Fill(new((ToMini(e.Pos) - Vector2.One * s / 2).Floor(), new(s, s)), c);
         }
+        foreach (var (at, until, c) in m.Alarms)
+        {
+            ulong now = Time.GetTicksMsec();
+            if (until > now && now / 250 % 2 == 0) { float r = 3 + (until - now) / 1500f; var p = ToMini(at).Floor(); ui.Box(new(p.X - r, p.Y - r, r * 2 + 1, r * 2 + 1), c); }
+        }
         var f = ToMini(m.View!.Focus); float hh = m.View.ViewHeight * k * 0.5f * 2 / MathF.Sqrt(2) , hw = m.View.ViewHeight * _size.X / _size.Y * k / MathF.Sqrt(2);
         ui.Box(new(f.X - hw, f.Y - hh / 1f, hw * 2, hh * 2), Pal.White);
     }
@@ -217,7 +222,7 @@ public sealed class Hud(Main m)
         {
             var d = s.Design.Stats; float k = s.DamageMul * (s.Locked ? World.LockDamage : 1);
             ui.Text(x, y + 18, $"DPS F{d.DisplayDps(0) * k:0} R{d.DisplayDps(1) * k:0} B{d.DisplayDps(2) * k:0} L{d.DisplayDps(3) * k:0}" + (s.Mounts.Any(g => g.Omni) ? $" +{s.Mounts.Where(g => g.Omni).Sum(g => g.Dps) * s.DamageMul:0} all round" : "") + (s.Mounts.Length > 0 ? $"  Range {s.Mounts.Max(g => g.Range):0.#}" : ""), Pal.Grey);
-            ui.Text(x, y + 28, $"Speed {s.Speed:0.0}  Cap {s.Cap}" + (s.Locked ? "  LOCKED" : s.LockProgress > 0 ? "  Locking" : "") + (s.Order.Type == OrderType.Sneak ? s.Order.Arrived ? "  In ambush" : "  Sneaking" : "") + (d.Stealth ? "  Cloak" : "") + (d.DetectRange > 0 ? "  Detector" : "") + (s.ReplicateSeconds > 0 ? $"  Copy {s.ReplicateTimer:0}s" : ""), Pal.Grey);
+            ui.Text(x, y + 28, $"Speed {s.Speed:0.0}  Cap {s.Cap}" + (s.Locked ? "  LOCKED" : s.LockProgress > 0 ? "  Locking" : "") + (s.Order.Type == OrderType.Sneak ? s.Order.Arrived ? "  In ambush" : "  Sneaking" : s.Order.Type == OrderType.Hold ? "  Holding" : "") + (d.Stealth ? "  Cloak" : "") + (d.DetectRange > 0 ? "  Detector" : "") + (s.ReplicateSeconds > 0 ? $"  Copy {s.ReplicateTimer:0}s" : ""), Pal.Grey);
             if (s.Kind == Kind.Hero) ui.Text(x, y + 38, $"Hero: health x{m.W.Teams[s.Team].HeroHp:0.0} damage x{m.W.Teams[s.Team].HeroDamage:0.0}", Pal.Grey);
             if (s.Carried.Count > 0) ui.Text(x, y + 48, Ui.Wrap("Carrying " + string.Join(", ", s.Carried.Select(c => c.Def.Name)) + ". Return to base.", (int)(w / 6)), Pal.Yellow);
         }
@@ -283,7 +288,7 @@ public sealed class Hud(Main m)
         {
             if (mine.Any(e => e.Mounts.Length > 0)) Add(Key.A, "ATTK", "Attack-move: go there and fight anything on the way", () => m.Cursor = Main.Mode.AttackMove, on: m.Cursor == Main.Mode.AttackMove, c: Pal.LRed);
             Add(Key.S, "STOP", "Stop", () => m.Send(new() { Type = CommandType.Stop, Units = ids }));
-            Add(Key.D, "HOLD", "Hold position and fire", () => m.Send(new() { Type = CommandType.Hold, Units = ids }));
+            Add(Key.D, "HOLD", "Stand here, turn and fire at anything in range. Never chases, so nobody lures these units away. Any other order ends it.", () => m.Send(new() { Type = CommandType.Hold, Units = ids }), on: mine.Where(e => e.Mobile).All(e => e.Order.Type == OrderType.Hold));
         }
         if (mine.Any(e => e.Mobile))
             Add(Key.R, "RETRN", "Fall back to the nearest base or depot. Units with modules bring them to the main base.", () => m.Send(new() { Type = CommandType.Return, Units = ids }), c: Pal.Yellow);

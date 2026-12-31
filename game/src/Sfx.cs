@@ -59,6 +59,8 @@ public sealed partial class Sfx : Node
         _sounds["place"] = Make(Wave.Square, 300, 420, 0.07f, 0.3f);
         _sounds["error"] = Make(Wave.Saw, 160, 120, 0.2f, 0.3f);
         _sounds["order"] = Make(Wave.Square, 520, 620, 0.06f, 0.16f);
+        _sounds["alarm"] = Make(Wave.Square, 740, 745, 0.45f, 0.4f, 0, 0.7f, 0.4f);
+        _sounds["sighted"] = Make(Wave.Square, 500, 505, 0.3f, 0.3f, 0, 1.25f, 0.5f);
         _sounds["win"] = Make(Wave.Square, 392, 400, 1.2f, 0.4f, 0, 1.5f, 0.25f);
         _sounds["lose"] = Make(Wave.Saw, 300, 90, 1.3f, 0.4f);
     }

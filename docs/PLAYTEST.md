@@ -47,6 +47,13 @@ Not judged by a person: how sneaking feels, the size of the ambush bonus, the di
 - Two copies of the game on one computer play, pause, surrender and start again (`tools/nettest.sh`).
 - Not tried yet: two real computers, the internet, opening the port through a router, how lag feels, controller against mouse between people.
 
+## Defence pass, 31 December 2026
+From the first match between two people (seed 49958, 30 minutes): armies were lured off in pieces, and buildings fell unnoticed. Neither player had used HOLD, and "under attack" was shown only with a controller.
+- Bait test, eight idle units against one fast unit and a trap of twelve: before, most designs lost 3 to 8 of the 8 and went up to 10 tiles from their post. Now 0 to 1 and at most 6.7 tiles, including the run-out. Railguns lost 0 and 3 before, 0 now.
+- 300 AI matches: wins by side 141 : 151, 8 undecided, median 11.9 minutes (before 145 : 148, 7, 10.5). Depot health is not the reason for the longer matches: with 400 the median is the same.
+- 60 sieges of a held plateau: broken 54 (before 55).
+- Not judged by a person yet: whether baiting still works, whether warnings come in time or too often, how running workers feel. The main base (1,800 health) still falls in seconds to a large army.
+
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
 - Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen.

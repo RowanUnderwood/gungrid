@@ -8,9 +8,15 @@ Prototype for playtesting. **Both players of a multiplayer match need the same v
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
 
+New in 0.1.2, from the first playtest:
+- Idle units no longer run after every enemy they see. They stay near their post, and nearby members of their control group help.
+- HOLD (D): stand and fire, never chase. It lights up while it is on.
+- Warnings when something is attacked or enemies come near your buildings, now also with mouse and keyboard. Tab goes there.
+- Workers run from expansions under threat and come back by themselves. Depots have twice the health.
+- Versions cannot play each other, so both players need to update.
+
 New in 0.1.1:
 - The ground should flicker less while scrolling on laptop screens. The fix was only active on the Steam Deck before.
-- 0.1.0 and 0.1.1 cannot play each other, so both players need to update.
 
 New in 0.1.0:
 - Multiplayer for two over a local network or the internet, on any mix of these systems, with mouse and keyboard or controller.
