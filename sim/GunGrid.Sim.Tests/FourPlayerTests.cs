@@ -46,6 +46,52 @@ public class FourPlayerTests
                 }
     }
 
+    /// <summary>The textbook way: distances from a goal by a sorted queue, worked out from nothing.</summary>
+    static float[] Plain(Map m, Vector2 goal, BodyType body)
+    {
+        int n = m.Size; var dist = new float[n * n]; Array.Fill(dist, float.MaxValue);
+        int Half(float v) { float line = MathF.Round(v); return MathF.Abs(v - line) < 0.01f ? (int)line * 2 : (int)v * 2 + 1; }
+        int gx = Half(goal.X), gy = Half(goal.Y);
+        var open = new PriorityQueue<int, float>();
+        for (int r = 0; open.Count == 0; r++)
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+                    if (Math.Max(Math.Abs(2 * x + 1 - gx), Math.Abs(2 * y + 1 - gy)) == r && m.Passable(x, y, body)) { dist[m.Index(x, y)] = 0; open.Enqueue(m.Index(x, y), 0); }
+        while (open.TryDequeue(out int cur, out float d))
+        {
+            if (d > dist[cur]) continue;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+                {
+                    int x = cur % n + dx, y = cur / n + dy;
+                    if ((dx, dy) == (0, 0) || !m.Inside(x, y) || !m.CanStep(cur % n, cur / n, x, y, body)) continue;
+                    float to = d + (dx != 0 && dy != 0 ? 1.414f : 1) / m.SpeedFactor(new(x + .5f, y + .5f), body);
+                    if (to < dist[m.Index(x, y)]) { dist[m.Index(x, y)] = to; open.Enqueue(m.Index(x, y), to); }
+                }
+        }
+        return dist;
+    }
+
+    [Theory]
+    [InlineData(Map.Small)]
+    [InlineData(Map.Large)]
+    public void KeptAndNewPathsAreExactlyThoseOfAPlainSearch(string name)
+    {
+        var m = Map.Named(name); var paths = new Paths(m); var rng = new Rng(5);
+        var goals = m.Spots.Where((_, i) => i % 5 == 0).Select(s => s.Pos).Concat(Enumerable.Range(0, 6).Select(_ => new Vector2(rng.Range(2f, m.Size - 2f), rng.Range(2f, m.Size - 2f)))).ToList();
+        var standing = new List<int>(); int id = 1;
+        for (int round = 0; round < 60; round++)
+        {
+            if (round % 10 == 9 && standing.Count > 0) { m.Release(standing[0]); standing.RemoveAt(0); }
+            else
+            {
+                int size = rng.Range(2, 4), x, y;
+                // Close to a goal now and then, where it matters most.
+                do { var near = goals[rng.Next(goals.Count)]; bool close = round % 3 == 0; x = close ? (int)near.X + rng.Range(-4, 4) : rng.Next(m.Size); y = close ? (int)near.Y + rng.Range(-4, 4) : rng.Next(m.Size); } while (!m.CanPlace(x, y, size));
+                m.Occupy(x, y, size, id); standing.Add(id++);
+            }
+            foreach (var g in goals) foreach (var body in new[] { BodyType.Walking, BodyType.Driving }) if ((round + (int)g.X) % 3 == 0 || round > 56) Assert.Equal(Plain(m, g, body), paths.Field(g, body));
+        }
+    }
+
     [Fact]
     public void TeamMatesStartSideBySideAndCornersAreDrawnByLot()
     {

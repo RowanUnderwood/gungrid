@@ -119,12 +119,32 @@ public sealed class Map
     {
         for (int j = y; j < y + size; j++) for (int i = x; i < x + size; i++) Occupied[Index(i, j)] = id;
         Version++;
+        if (_ways != null) FindWays(x - 1, y - 1, x + size, y + size);
+        Blocked?.Invoke(x, y, size);
     }
 
     public void Release(int id)
     {
         for (int i = 0; i < Occupied.Length; i++) if (Occupied[i] == id) Occupied[i] = 0;
         Version++;
+        _ways = null;
+    }
+
+    /// <summary>A building has been put on these tiles. Paths uses it to keep what it knows.</summary>
+    internal Action<int, int, int>? Blocked;
+    byte[]? _ways;
+    /// <summary>For each tile, one bit per entry of Paths.Steps: whether a ground unit can take that step. The same for all of them.</summary>
+    internal byte[] Ways { get { if (_ways == null) { _ways = new byte[Size * Size]; FindWays(0, 0, Size - 1, Size - 1); } return _ways; } }
+
+    void FindWays(int x0, int y0, int x1, int y1)
+    {
+        for (int y = Math.Max(0, y0); y <= Math.Min(Size - 1, y1); y++)
+            for (int x = Math.Max(0, x0); x <= Math.Min(Size - 1, x1); x++)
+            {
+                int bits = 0;
+                for (int k = 0; k < 8; k++) if (Inside(x + Paths.Steps[k].dx, y + Paths.Steps[k].dy) && CanStep(x, y, x + Paths.Steps[k].dx, y + Paths.Steps[k].dy, BodyType.Walking)) bits |= 1 << k;
+                _ways![Index(x, y)] = (byte)bits;
+            }
     }
 
     public bool CanPlace(int x, int y, int size)
@@ -333,22 +353,27 @@ public sealed class Map
 }
 
 /// <summary>Cached flow fields: for a goal tile and body type, the walking distance from every tile.</summary>
-public sealed class Paths(Map map)
+public sealed class Paths
 {
-    const int MaxCached = 96;
+    const int MaxCached = 256;
     internal Profile? Profile;
+    readonly Map map;
     readonly Dictionary<(int goal, BodyType body), (float[] dist, long used)> _cache = [];
-    int _version = -1;
+    readonly Stack<float[]> _spare = new();
+    int _version;
     long _clock;
-    static readonly (int dx, int dy, float c)[] Steps = [(1, 0, 1), (0, 1, 1), (-1, 0, 1), (0, -1, 1), (1, 1, 1.414f), (-1, 1, 1.414f), (-1, -1, 1.414f), (1, -1, 1.414f)];
+
+    public Paths(Map map) { this.map = map; _version = map.Version; map.Blocked = Keep; }
+
+    internal static readonly (int dx, int dy, float c)[] Steps = [(1, 0, 1), (0, 1, 1), (-1, 0, 1), (0, -1, 1), (1, 1, 1.414f), (-1, 1, 1.414f), (-1, -1, 1.414f), (1, -1, 1.414f)];
 
     public float[] Field(Vector2 goal, BodyType body)
     {
-        if (_version != map.Version) { _cache.Clear(); _version = map.Version; }
+        if (_version != map.Version) { foreach (var (old, _) in _cache.Values) _spare.Push(old); _cache.Clear(); _version = map.Version; }
         var key = (HalfTile(goal.X) + HalfTile(goal.Y) * (2 * map.Size + 1), body);
         _clock++;
         if (_cache.TryGetValue(key, out var hit)) { _cache[key] = (hit.dist, _clock); return hit.dist; }
-        if (_cache.Count >= MaxCached) _cache.Remove(_cache.MinBy(kv => kv.Value.used).Key);
+        if (_cache.Count >= MaxCached) { var oldest = _cache.MinBy(kv => kv.Value.used); _spare.Push(oldest.Value.dist); _cache.Remove(oldest.Key); }
         long began = Profile == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
         var d = Compute(key.Item1, body);
         if (Profile != null) { Profile.Paths += System.Diagnostics.Stopwatch.GetTimestamp() - began; Profile.Fields++; }
@@ -367,31 +392,92 @@ public sealed class Paths(Map map)
         return MathF.Abs(v - line) < 0.01f ? (int)line * 2 : (int)v * 2 + 1;
     }
 
+    /// <summary>
+    /// After a building went up: a field stays right if every tile beside the building still has a neighbour that explains its distance.
+    /// Then no way led through the building, and nothing further out can have changed either.
+    /// </summary>
+    void Keep(int x, int y, int size)
+    {
+        if (_version != map.Version - 1) return; // already out of date
+        _version = map.Version;
+        List<(int, BodyType)>? gone = null;
+        foreach (var (key, (dist, _)) in _cache) if (!Holds(dist, key.body, x, y, size)) (gone ??= []).Add(key);
+        foreach (var key in gone ?? []) { _spare.Push(_cache[key].dist); _cache.Remove(key); }
+        foreach (var (dist, _) in _cache.Values)
+            for (int j = y; j < y + size; j++) for (int i = x; i < x + size; i++) dist[map.Index(i, j)] = float.MaxValue;
+    }
+
+    bool Holds(float[] dist, BodyType body, int x, int y, int size)
+    {
+        int n = map.Size; var ways = map.Ways;
+        for (int j = y; j < y + size; j++) for (int i = x; i < x + size; i++) if (dist[map.Index(i, j)] == 0) return false; // the goal itself
+        for (int j = Math.Max(0, y - 1); j <= Math.Min(n - 1, y + size); j++)
+            for (int i = Math.Max(0, x - 1); i <= Math.Min(n - 1, x + size); i++)
+            {
+                if (i >= x && i < x + size && j >= y && j < y + size) continue;
+                int at = map.Index(i, j); float d = dist[at];
+                if (d == 0 || d == float.MaxValue) continue;
+                bool found = false;
+                for (int k = 0; k < 8 && !found; k++)
+                {
+                    int fx = i - Steps[k].dx, fy = j - Steps[k].dy;
+                    if (!map.Inside(fx, fy) || (fx >= x && fx < x + size && fy >= y && fy < y + size)) continue;
+                    int from = map.Index(fx, fy);
+                    found = (ways[from] & (1 << k)) != 0 && dist[from] != float.MaxValue && dist[from] + Cost(k, at, body) == d;
+                }
+                if (!found) return false;
+            }
+        return true;
+    }
+
+    float Cost(int step, int to, BodyType body) => Steps[step].c / (map.Terrain[to] == Terrain.Rough ? body == BodyType.Driving ? 0.5f : body == BodyType.Walking ? 0.9f : 1 : 1);
+
+    readonly int[][] _buckets = [new int[256], new int[256], new int[256], new int[256], new int[256]];
+    readonly int[] _filled = new int[5];
+
+    void Put(int bucket, int tile)
+    {
+        ref int[] b = ref _buckets[bucket % 5];
+        ref int n = ref _filled[bucket % 5];
+        if (n == b.Length) Array.Resize(ref b, n * 2);
+        b[n++] = tile;
+    }
+
+    /// <summary>
+    /// Shortest ways by whole steps of distance: every step costs at least 1, so all tiles between two whole numbers are final at once and
+    /// no sorting is needed. The distances are exactly those of an ordinary search.
+    /// </summary>
     float[] Compute(int goal, BodyType body)
     {
         int n = map.Size;
-        var dist = new float[n * n];
+        if (!_spare.TryPop(out var dist)) dist = new float[n * n];
         Array.Fill(dist, float.MaxValue);
-        var pq = new PriorityQueue<int, (float, int)>();
-        int gx = goal % (2 * n + 1), gy = goal / (2 * n + 1);
+        int gx = goal % (2 * n + 1), gy = goal / (2 * n + 1), open = 0;
         // A blocked goal (a building, say) is replaced by the nearest ring that has passable tiles.
-        for (int r = 0; r <= 2 * n && pq.Count == 0; r++)
+        for (int r = 0; r <= 2 * n && open == 0; r++)
             for (int y = Math.Max(0, (gy - r - 1) / 2); y < n && 2 * y + 1 - gy <= r; y++)
                 for (int x = Math.Max(0, (gx - r - 1) / 2); x < n && 2 * x + 1 - gx <= r; x++)
-                    if (Math.Max(Math.Abs(2 * x + 1 - gx), Math.Abs(2 * y + 1 - gy)) == r && map.Passable(x, y, body)) { int i = map.Index(x, y); dist[i] = 0; pq.Enqueue(i, (0, i)); }
-        while (pq.TryDequeue(out int cur, out var pri))
+                    if (Math.Max(Math.Abs(2 * x + 1 - gx), Math.Abs(2 * y + 1 - gy)) == r && map.Passable(x, y, body)) { int i = map.Index(x, y); dist[i] = 0; Put(0, i); open++; }
+        var ways = map.Ways; var terrain = map.Terrain;
+        Span<int> off = stackalloc int[8]; Span<float> plain = stackalloc float[8], rough = stackalloc float[8];
+        float slow = body switch { BodyType.Driving => 0.5f, BodyType.Walking => 0.9f, _ => 1 };
+        for (int k = 0; k < 8; k++) { off[k] = Steps[k].dy * n + Steps[k].dx; plain[k] = Steps[k].c; rough[k] = Steps[k].c / slow; }
+        for (int at = 0; open > 0; at++)
         {
-            if (pri.Item1 > dist[cur]) continue;
-            int cx = cur % n, cy = cur / n;
-            foreach (var (dx, dy, c) in Steps)
+            for (int i = 0; i < _filled[at % 5]; i++, open--)
             {
-                int x = cx + dx, y = cy + dy;
-                if (!map.Inside(x, y) || !map.CanStep(cx, cy, x, y, body)) continue;
-                int i = map.Index(x, y);
-                float cost = c / map.SpeedFactor(new(x + .5f, y + .5f), body);
-                float nd = dist[cur] + cost;
-                if (nd < dist[i]) { dist[i] = nd; pq.Enqueue(i, (nd, i)); }
+                int cur = _buckets[at % 5][i]; float here = dist[cur];
+                if ((int)here != at) continue; // a shorter way was found meanwhile
+                int can = ways[cur];
+                for (int k = 0; can != 0; k++, can >>= 1)
+                {
+                    if ((can & 1) == 0) continue;
+                    int to = cur + off[k];
+                    float d = here + (terrain[to] == Terrain.Rough ? rough[k] : plain[k]);
+                    if (d < dist[to]) { dist[to] = d; Put((int)d, to); open++; }
+                }
             }
+            _filled[at % 5] = 0;
         }
         return dist;
     }

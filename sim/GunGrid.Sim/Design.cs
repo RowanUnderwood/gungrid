@@ -19,8 +19,16 @@ public sealed record Placement(Module Module, int X, int Y, int Rot)
         return (new(p.X + X, p.Y + Y), (dir + r) % 4);
     }
 
-    public IEnumerable<Cell> Cells() => Def.Cells.Select(c => Transform(c, 0).cell);
-    public IEnumerable<Port> Ports() => Module.Ports.Select(p => { var (c, d) = Transform(p.Cell, p.Dir); return new Port(c, d); });
+    // Worked out once, on demand. A copy made with "with" may be moved or turned, so it starts without them.
+    Cell[]? _cells; Port[]? _ports;
+    Placement(Placement o) { Module = o.Module; X = o.X; Y = o.Y; Rot = o.Rot; }
+    public bool Equals(Placement? o) => o is not null && Module.Equals(o.Module) && X == o.X && Y == o.Y && Rot == o.Rot;
+    public override int GetHashCode() => HashCode.Combine(Module, X, Y, Rot);
+
+    public IReadOnlyList<Cell> Cells() => CellArray;
+    public IReadOnlyList<Port> Ports() => PortArray;
+    internal Cell[] CellArray => _cells ??= [.. Def.Cells.Select(c => Transform(c, 0).cell)];
+    internal Port[] PortArray => _ports ??= [.. Module.Ports.Select(p => { var (c, d) = Transform(p.Cell, p.Dir); return new Port(c, d); })];
     /// <summary>Direction a weapon fires on the grid.</summary>
     public int Facing => ((Rot % 4) + 4) % 4;
 }
@@ -176,22 +184,35 @@ public sealed class Design
     string? Resolve()
     {
         int n = Placements.Count;
-        var owner = new Dictionary<Cell, int>();
+        int size = GridSize;
+        var owner = new int[size * size]; // index + 1 of the module on each cell
         for (int i = 0; i < n; i++)
-            foreach (var c in Placements[i].Cells())
+            foreach (var c in Placements[i].CellArray)
             {
-                if (c.X < 0 || c.Y < 0 || c.X >= GridSize || c.Y >= GridSize) return $"{Placements[i].Def.Name} is off the grid";
-                if (!owner.TryAdd(c, i)) return $"{Placements[i].Def.Name} overlaps {Placements[owner[c]].Def.Name}";
+                if (c.X < 0 || c.Y < 0 || c.X >= size || c.Y >= size) return $"{Placements[i].Def.Name} is off the grid";
+                ref int at = ref owner[c.Y * size + c.X];
+                if (at != 0) return $"{Placements[i].Def.Name} overlaps {Placements[at - 1].Def.Name}";
+                at = i + 1;
             }
 
-        var bodies = Enumerable.Range(0, n).Where(i => Placements[i].Def.Kind == ModuleKind.Body).ToList();
-        if (bodies.Count == 0) return "Needs a body";
-        if (bodies.Count > 1) return "Only one body per design";
-        int body = bodies[0];
+        int body = -1;
+        for (int i = 0; i < n; i++)
+            if (Placements[i].Def.Kind == ModuleKind.Body) { if (body >= 0) return "Only one body per design"; body = i; }
+        if (body < 0) return "Needs a body";
 
-        var links = new SortedSet<int>[n];
+        // The same rule as Joins. No module overlaps another here, so whoever has a point owns the cell.
+        var links = new List<int>[n];
         for (int i = 0; i < n; i++) links[i] = [];
-        foreach (var (i, j, _) in Joins(Placements)) links[i].Add(j);
+        for (int i = 0; i < n; i++)
+            foreach (var p in Placements[i].PortArray)
+            {
+                var c = p.Cell.Step(p.Dir);
+                if (c.X < 0 || c.Y < 0 || c.X >= size || c.Y >= size) continue;
+                int j = owner[c.Y * size + c.X] - 1;
+                if (j < 0 || j == i || !(Carries(i) || Carries(j)) || links[i].Contains(j)) continue;
+                if (Array.IndexOf(Placements[j].PortArray, new Port(c, (p.Dir + 2) % 4)) >= 0) links[i].Add(j);
+            }
+        foreach (var l in links) l.Sort();
 
         // Connected connectors merge into one group; the body is group 0 and does not merge others.
         var conductorGroup = new int[n];
@@ -227,7 +248,9 @@ public sealed class Design
         for (int i = 0; i < n; i++) if (!seen[i]) return $"{Placements[i].Def.Name} is not connected";
 
         foreach (var p in Placements)
-            if (p.Def.Kind == ModuleKind.Weapon && owner.ContainsKey(p.Cells().First().Step(p.Facing))) return $"{p.Def.Name} is blocked in front";
+            if (p.Def.Kind == ModuleKind.Weapon && Taken(p.CellArray[0].Step(p.Facing))) return $"{p.Def.Name} is blocked in front";
+
+        bool Taken(Cell c) => c.X >= 0 && c.Y >= 0 && c.X < size && c.Y < size && owner[c.Y * size + c.X] != 0;
 
         if (Stats.Anchor && Stats.Body is (BodyType.Flying or BodyType.Structure)) return "Siege Anchor needs a walker or rover";
         if (Stats.WeightLimit > 0 && Stats.Weight > Stats.WeightLimit) return $"Too heavy: {Stats.Weight:0.#} of {Stats.WeightLimit:0.#}";
@@ -267,20 +290,22 @@ public sealed class Design
         s.Speed = body.Speed * drag * servo;
         s.TurnRate = body.Turn * drag * servo;
 
-        var bc = Placements[bodyIndex].Cells().ToList();
+        var bc = Placements[bodyIndex].CellArray;
         float cx = (float)bc.Average(c => c.X), cy = (float)bc.Average(c => c.Y);
-        var all = Placements.SelectMany(p => p.Cells()).ToList();
-        int extent = Math.Max(all.Max(c => c.X) - all.Min(c => c.X), all.Max(c => c.Y) - all.Min(c => c.Y)) + 1;
+        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
+        foreach (var p in Placements) foreach (var c in p.CellArray) { x0 = Math.Min(x0, c.X); x1 = Math.Max(x1, c.X); y0 = Math.Min(y0, c.Y); y1 = Math.Max(y1, c.Y); }
+        int extent = Math.Max(x1 - x0, y1 - y0) + 1;
         s.Radius = Math.Clamp(extent * CellSize * 0.5f, 0.3f, 1f);
 
-        var dirs = Placements.Where(p => p.Def.Kind == ModuleKind.Weapon).Select(p => p.Facing).ToHashSet();
+        int dirs = 0; // one bit for each direction with a weapon
+        foreach (var p in Placements) if (p.Def.Kind == ModuleKind.Weapon) dirs |= 1 << p.Facing;
         var mounts = new List<Mount>();
         for (int i = 0; i < Placements.Count; i++)
         {
             var p = Placements[i];
             if (p.Def.Kind != ModuleKind.Weapon) continue;
             var d = p.Def;
-            var cell = p.Cells().First();
+            var cell = p.CellArray[0];
             var m = new Mount
             {
                 Def = d, Placement = i, Dir = p.Facing, OffX = cell.X - cx, OffY = cell.Y - cy,
@@ -289,11 +314,13 @@ public sealed class Design
             for (int j = 0; j < Placements.Count; j++)
             {
                 var q = Placements[j].Def;
-                if (q.Kind == ModuleKind.Passive && !q.Global && groups[i].Intersect(groups[j]).Any()) m.Add(q, dirs.Contains((m.Dir + 2) % 4));
+                if (q.Kind == ModuleKind.Passive && !q.Global && Shares(groups[i], groups[j])) m.Add(q, (dirs & (1 << ((m.Dir + 2) % 4))) != 0);
             }
             m.Finish();
             mounts.Add(m);
         }
         s.Mounts = [.. mounts];
     }
+
+    static bool Shares(int[] a, int[] b) { foreach (int x in a) if (Array.IndexOf(b, x) >= 0) return true; return false; }
 }

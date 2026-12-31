@@ -43,15 +43,17 @@ public static class DesignSearch
     static List<Placement> Grow(IReadOnlyList<Module> pool, Module body, int grid, int maxModules, Rng rng, IReadOnlyList<Placement>? fixedParts)
     {
         var placed = new List<Placement>();
-        var used = new HashSet<Cell>();
-        var keepClear = new HashSet<Cell>(); // cells in front of muzzles
-        var open = new List<Port>();
+        // With an edge of one cell around the grid.
+        var used = new bool[(grid + 2) * (grid + 2)];
+        var keepClear = new bool[used.Length]; // cells in front of muzzles
+        int At(Cell c) => (c.Y + 1) * (grid + 2) + c.X + 1;
+        var open = new List<Port>(); var fits = new List<Port>();
         void Put(Placement p)
         {
             placed.Add(p);
-            foreach (var c in p.Cells()) used.Add(c);
-            if (p.Def.Kind is ModuleKind.Body or ModuleKind.Connector) open.AddRange(p.Ports());
-            if (p.Def.Kind == ModuleKind.Weapon) keepClear.Add(p.Cells().First().Step(p.Facing));
+            foreach (var c in p.CellArray) used[At(c)] = true;
+            if (p.Def.Kind is ModuleKind.Body or ModuleKind.Connector) open.AddRange(p.PortArray);
+            if (p.Def.Kind == ModuleKind.Weapon) keepClear[At(p.CellArray[0].Step(p.Facing))] = true;
         }
         if (fixedParts != null) foreach (var p in fixedParts) Put(p);
         else
@@ -75,15 +77,18 @@ public static class DesignSearch
                 if (open.Count == 0) return placed;
                 var at = open[rng.Next(open.Count)];
                 var cell = at.Cell.Step(at.Dir);
-                if (used.Contains(cell) || keepClear.Contains(cell)) continue;
+                if (used[At(cell)] || keepClear[At(cell)]) continue;
                 int rot = m.Def.Kind == ModuleKind.Weapon && mostlyForward && t < 9 ? 0 : rng.Next(4);
                 var ghost = new Placement(m, 0, 0, rot);
-                var fits = ghost.Ports().Where(p => p.Dir == (at.Dir + 2) % 4).ToList();
+                fits.Clear();
+                foreach (var q in ghost.PortArray) if (q.Dir == (at.Dir + 2) % 4) fits.Add(q);
                 if (fits.Count == 0) continue;
                 var via = fits[rng.Next(fits.Count)].Cell;
                 var p = ghost with { X = cell.X - via.X, Y = cell.Y - via.Y };
-                if (p.Cells().Any(c => c.X < 0 || c.Y < 0 || c.X >= grid || c.Y >= grid || used.Contains(c) || keepClear.Contains(c))) continue;
-                if (m.Def.Kind == ModuleKind.Weapon && used.Contains(p.Cells().First().Step(p.Facing))) continue;
+                bool free = true;
+                foreach (var c in p.CellArray) if (c.X < 0 || c.Y < 0 || c.X >= grid || c.Y >= grid || used[At(c)] || keepClear[At(c)]) { free = false; break; }
+                if (!free) continue;
+                if (m.Def.Kind == ModuleKind.Weapon && used[At(p.CellArray[0].Step(p.Facing))]) continue;
                 Put(p);
                 break;
             }
