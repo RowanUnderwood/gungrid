@@ -8,13 +8,16 @@ using GunGrid.Sim;
 
 namespace GunGrid.Net;
 
-public enum MsgKind { Hello, Welcome, Refuse, Ready, Start, Order, Note, Pause, Turn, Ack, Sum, Bye, Ping, Pong, Lobby, Colour }
+public enum MsgKind { Hello, Welcome, Refuse, Ready, Start, Order, Note, Pause, Turn, Ack, Sum, Bye, Ping, Pong, Lobby, Colour, Chat }
 
 /// <summary>Who is playing: a free name, the game's version and the system it runs on.</summary>
 public sealed record Player(string Name, string Version, string Platform);
 
 /// <summary>Everything that happens on one tick. End stops the match without a winner and says why.</summary>
 public sealed record Turn(int Tick, Command[]? Orders = null, MatchNote[]? Notes = null, string? End = null);
+
+/// <summary>Something a person wrote. From is a lobby id, Team the player in the current or last match.</summary>
+public sealed record ChatLine(int From, string Name, int Team, string Text, bool All);
 
 /// <summary>One message. Only the fields its kind needs are set.</summary>
 public sealed record Msg(MsgKind Kind)
@@ -23,7 +26,11 @@ public sealed record Msg(MsgKind Kind)
     public string? Rules { get; init; }
     public Player? Player { get; init; }
     public string? Text { get; init; }
+    /// <summary>The state asked for. With Chat: to everybody rather than the own side.</summary>
     public bool On { get; init; }
+    /// <summary>With Chat from the host: who wrote it, by lobby id and by player.</summary>
+    public int From { get; init; }
+    public int Team { get; init; }
     public MatchStart? Start { get; init; }
     public LobbyState? Lobby { get; init; }
     /// <summary>The id of whoever receives a lobby.</summary>

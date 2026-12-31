@@ -11,6 +11,8 @@ public sealed class NetMenu(Main m)
 
     Page _page;
     public bool IsOpen => _page != Page.None;
+    /// <summary>The screens of a multiplayer lobby.</summary>
+    public bool InLobby => _page is Page.Lobby or Page.Invite && !_alone;
     public Session? Session { get; private set; }
     /// <summary>What players type in; kept in the settings. The address may stay empty.</summary>
     public string Name = "", Address = "";
@@ -57,7 +59,7 @@ public sealed class NetMenu(Main m)
     public void Leave(bool quitting = false)
     {
         _beacon?.Dispose(); _beacon = null;
-        Session?.Dispose(); Session = null;
+        Session?.Dispose(); Session = null; m.Chat.Clear();
         CloseRouter(quitting);
         _page = Page.None;
     }
@@ -101,7 +103,7 @@ public sealed class NetMenu(Main m)
         _page = Page.Lobby;
     }
 
-    void Watch(Session s) { Session?.Dispose(); Session = s; s.Noted += m.Noted; }
+    void Watch(Session s) { Session?.Dispose(); Session = s; s.Noted += m.Noted; s.Said += m.Chat.Hear; m.Chat.Clear(); }
 
     /// <summary>Every frame, in the menus and during a match.</summary>
     public void Process()
@@ -115,6 +117,7 @@ public sealed class NetMenu(Main m)
             _page = Page.None;
             m.HelpOpen = false;
             m.Start(false, start, true);
+            m.Chat.Begin(start, Session.Lobby!);
         }
         else if (Session.Phase == Phase.Closed && !m.Playing && _page is Page.Lobby or Page.Invite && !_alone) { string why = Session.Reason ?? "Connection lost"; bool joined = !Session.IsHost; Leave(); if (joined) _page = Page.Join; else Open(); _news = why; }
     }
@@ -328,6 +331,7 @@ public sealed class NetMenu(Main m)
             if (boss) { if (ui.Button(new(l + 232, y, 48, 16), damage, on: p.Damage > 1, tip: "Handicap: how much more damage this player's units deal. Everybody sees it. For somebody who plays alone against two, try x1.5 or x2.")) Do(b => b.NextDamage(seat)); }
             else ui.Text(l + 238, y + 5, damage, p.Damage > 1 ? Pal.Yellow : Pal.White);
             if (human && !_alone) ui.Text(l + 290, y + 5, p.Ready ? "READY" : "not yet", p.Ready ? Pal.LGreen : Pal.Grey);
+            if (human && !_alone && seat != me && ui.Button(new(l + 340, y, 18, 16), "M", on: m.Chat.Muted(p.Id), tip: m.Chat.Muted(p.Id) ? $"{p.Name} is muted. Press to hear them again." : $"Mute {p.Name}")) m.Chat.Mute(p.Id);
             if (on && human && boss && seat != me && ui.Button(new(l + 362, y, 18, 16), "X", tip: $"Send {p.Name} away")) { s!.Kick(seat); return; }
         }
 

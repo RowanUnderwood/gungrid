@@ -393,6 +393,47 @@ public sealed class SessionTests : IDisposable
         var m = solo.Make(1, DateTime.Now, ""); Assert.Equal(3, m.Players.Length); Assert.True(Lobby.Valid(m)); Assert.False(Lobby.Valid(m with { You = 3 })); Assert.False(Lobby.Valid(m with { Map = "nowhere" }));
     }
 
+    [Fact]
+    public void TeamMessagesStayWithTheTeam()
+    {
+        var all = Table(3, l => l.Use(Lobby.Preset.Teams), start: false); // sides 0 0 1 1
+        var heard = all.Select(_ => new List<ChatLine>()).ToList();
+        for (int i = 0; i < 4; i++) { var to = heard[i]; all[i].S.Said += to.Add; }
+        all[2].S.Say("in the lobby", false); // no sides yet
+        Until(() => heard.All(h => h.Count == 1), () => Step(all));
+        Assert.All(heard, h => Assert.True(h[0] is { Name: "Guest", Text: "in the lobby", All: true }));
+        foreach (var s in all) s.S.SetReady(true);
+        Until(() => all.All(s => s.W != null), () => Step(all));
+        all[1].S.Say("only us", false); all[0].S.Say("host to us", false); all[3].S.Say("only them", false);
+        Until(() => heard[2].Count == 2 && heard[0].Count == 3, () => Step(all));
+        all[1].S.Say("everybody", true); all[3].S.Say("everybody", true);
+        Until(() => heard.All(h => h.Count(c => c.Text == "everybody") == 2), () => Step(all));
+        for (int i = 0; i < 4; i++) Assert.Equal(i < 2 ? ["host to us", "only us"] : ["only them"], heard[i].Where(c => !c.All).Select(c => c.Text).Order());
+        Assert.All(heard[0].Where(c => c.Text == "only us"), c => Assert.Equal(1, c.Team));
+        Play(all, () => all.All(s => s.W!.Tick > 160));
+        InStep(all);
+    }
+
+    [Fact]
+    public void FloodsAndOddTextAreCutDown()
+    {
+        var all = Table(1, l => { }, start: false); var heard = new List<ChatLine>(); all[0].S.Said += heard.Add;
+        Assert.True(all[1].S.Say(new string('x', 5000), true)); Assert.True(all[1].S.Say("a\nb\u202e\u0007é", true)); Assert.True(all[1].S.Say(" \n ", true));
+        Until(() => heard.Count == 2, () => Step(all));
+        Assert.Equal(Session.MaxChat, heard[0].Text.Length); Assert.Equal("ab", heard[1].Text);
+        Assert.Contains(false, Enumerable.Range(0, 20).Select(_ => all[1].S.Say("again", true)).ToList());
+
+        // A program that ignores the limit: the host drops what is too much.
+        var h = Keep(Session.Host(Ann, 0)); var got = new List<ChatLine>(); h.Said += got.Add;
+        using var wild = new Link(new TcpClient("127.0.0.1", h.Port));
+        wild.Send(new(MsgKind.Hello) { Protocol = Session.Protocol, Rules = MatchLog.Rules, Player = Bob });
+        Until(() => People(h) == 2, h.Poll);
+        for (int i = 0; i < 300; i++) wild.Send(new(MsgKind.Chat) { Text = "spam", On = true, From = 0 });
+        wild.Send(new(MsgKind.Ready) { On = true });
+        Until(() => h.Lobby!.Seats[1].Ready, h.Poll);
+        Assert.InRange(got.Count, 1, 8); Assert.All(got, c => Assert.Equal("Bob", c.Name)); // not in the host's name
+    }
+
     [Theory]
     [InlineData("192.168.0.5", "192.168.0.5", 7780)] [InlineData(" my-pc:99 ", "my-pc", 99)] [InlineData("fe80::1", "fe80::1", 7780)] [InlineData("[fe80::1]:88", "fe80::1", 88)] [InlineData("[::1]", "::1", 7780)]
     public void AddressesAreUnderstood(string s, string host, int port) => Assert.Equal((host, port), Session.ParseAddress(s));

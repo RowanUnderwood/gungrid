@@ -204,6 +204,10 @@ public sealed partial class Main
         Check("everybody is in the lobby", Net.Session?.Lobby?.Humans == players); yield return 0;
         if (host && players == 3) { foreach (var _ in Push("OPEN")) yield return 0; yield return 0; Check("the AI takes the last seat", Net.Session!.Lobby!.Seats[3].Kind == SeatKind.Ai); }
         if (!host) foreach (var _ in Until(() => Net.Session?.Lobby?.Missing == null)) yield return 0; // a change would take the READY back
+        // Before READY, since the lobby stays open for as long as somebody is not.
+        if (first) { foreach (var _ in Tap(JoyButton.LeftStick)) yield return 0; Axis(JoyAxis.LeftY, -1); yield return 0; Axis(JoyAxis.LeftY, 0); yield return 0; Snap("wheel"); foreach (var _ in Tap(JoyButton.A)) yield return 0; }
+        foreach (var _ in Until(() => Chat.Heard("Bob: GOOD LUCK"))) yield return 0;
+        Check("a quick message reaches the lobby", Chat.Heard("Bob: GOOD LUCK") && !Pad.Wheel.IsOpen);
         Snap("lobby");
         foreach (var _ in Push("READY")) yield return 0;
         foreach (var _ in Until(() => Playing && W.Tick > 60)) yield return 0;
@@ -219,6 +223,21 @@ public sealed partial class Main
         // Everybody's workers, or a pause by the host would come before a guest's is ready.
         foreach (var _ in Until(() => W.Teams.All(t => !t.Human || W.Entities.Count(e => e.Kind == Kind.Worker && e.Team == t.Index) >= 6))) yield return 0;
         Check("an order is carried out", workers() > before);
+        IEnumerable<int> Write(string text, bool all)
+        {
+            void Key1(Key k, int unicode = 0, bool shift = false) { Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Unicode = unicode, ShiftPressed = shift, Pressed = true }); Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k }); }
+            Key1(Key.Enter, shift: all); yield return 0;
+            foreach (char c in text) Key1((Key)char.ToUpperInvariant(c), c);
+            yield return 0; Snap("typing"); Key1(Key.Enter); yield return 0;
+        }
+        if (first)
+        {
+            if (players > 2) foreach (var _ in Write("gap for us", false)) yield return 0;
+            foreach (var _ in Write("hello bags", true)) yield return 0;
+        }
+        foreach (var _ in Until(() => Chat.Heard("[ALL] Bob: hello bags"))) yield return 0;
+        yield return 0; Snap("chat");
+        Check("typed messages reach those they are for", Chat.Heard("[ALL] Bob: hello bags") && Chat.Heard("[TEAM] Bob: gap for us") == (players > 2 && W.Allied(Me, 1)) && !Designer.IsOpen && !ShopOpen);
         if (host)
         {
             Press(Key.P); foreach (var _ in Until(() => Net.Session!.PausedBy == 0)) yield return 0;

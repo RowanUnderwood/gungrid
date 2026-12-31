@@ -58,10 +58,14 @@ public sealed partial class Main
             if (e.Team == Me && W.Winner < 0) { View!.Reveal = true; Designer.Close(); ShopOpen = false; Cursor = Mode.None; Sfx.Play("lose"); }
         }
         else if (e.Type == EventType.PlayerLeft) { if (e.Team != Me) Hud.Say($"{Names[e.Team]} left{(e.Text == null ? "" : $" ({e.Text})")}. The AI plays on.", Pal.Team(e.Team)); }
-        else if (e.Team != Me && W.Allied(e.Team, Me))
+        else if (W.Allied(e.Team, Me) && !Chat.MutedPlayer(e.Team))
         {
-            Hud.Say($"{Names[e.Team]}: {Said((Signal)e.Id)}", Pal.Team(e.Team));
-            if ((Signal)e.Id is Signal.Attack or Signal.Help or Signal.FallBack or Signal.EnemyHere) { LastAlert = e.A; Alarms.Add((e.A, Time.GetTicksMsec() + 6000, Pal.Team(e.Team))); Sfx.Play("sighted"); }
+            Hud.Say($"{(e.Team == Me ? "You" : Names[e.Team])}: {Said((Signal)e.Id)}", Pal.Team(e.Team));
+            if ((Signal)e.Id is Signal.Attack or Signal.Help or Signal.FallBack or Signal.EnemyHere) 
+            {
+                Alarms.Add((e.A, Time.GetTicksMsec() + 6000, Pal.Team(e.Team)));
+                if (e.Team != Me) { LastAlert = e.A; Sfx.Play("sighted"); }
+            }
         }
     }
 

@@ -16,7 +16,7 @@ public enum Phase { Connecting, Lobby, Playing, Closed }
 /// </summary>
 public sealed class Session : IDisposable
 {
-    public const int Protocol = 2, DefaultPort = 7780, Pauses = 3;
+    public const int Protocol = 2, DefaultPort = 7780, Pauses = 3, MaxChat = 100;
     public const double WarnAfter = 3, LostAfter = 15;
     const int MaxLead = World.TicksPerSecond, SumEvery = World.TicksPerSecond, PingEvery = 5 * World.TicksPerSecond, MaxDelay = 6, Buffer = 2;
 
@@ -49,9 +49,25 @@ public sealed class Session : IDisposable
     public double Pace => IsHost || Phase != Phase.Playing ? 1 : Math.Clamp(1 + (_turns.Count - Buffer) * 0.05, 0.9, 4);
     /// <summary>For the match log: the same notes on the same ticks everywhere.</summary>
     public event Action<MatchNote>? Noted;
+    /// <summary>Somebody wrote something, this person included. Not part of the match and not in its log.</summary>
+    public event Action<ChatLine>? Said;
 
     /// <summary>A guest, as the host knows it.</summary>
-    sealed class Peer(Link link, int id, Player who) { public readonly Link Link = link; public readonly int Id = id; public readonly Player Who = who; public int Team = -1, Acked, Orders; }
+    sealed class Peer(Link link, int id, Player who) { public readonly Link Link = link; public readonly int Id = id; public readonly Player Who = who; public int Team, Acked, Orders; public readonly Throttle Chat = new(); }
+
+    /// <summary>A few messages at once, then one every one and a half seconds.</summary>
+    sealed class Throttle
+    {
+        const double Burst = 4, PerSecond = 1 / 1.5;
+        double _left = Burst; long _last = Stopwatch.GetTimestamp();
+        public bool Take()
+        {
+            _left = Math.Min(Burst, _left + Stopwatch.GetElapsedTime(_last).TotalSeconds * PerSecond); _last = Stopwatch.GetTimestamp();
+            if (_left < 1) return false;
+            _left--; return true;
+        }
+    }
+    readonly Throttle _chat = new();
 
     readonly Func<int>? _lag;
     TcpListener? _listener; string _host = "The host";
@@ -59,7 +75,7 @@ public sealed class Session : IDisposable
     readonly List<Peer> _peers = []; int _nextId = 1;       // host
     Link? _link;                                            // guest: to the host
     Task<TcpClient>? _dial;
-    MatchStart? _start; int _players;
+    MatchStart? _start; int _players; int[] _sides = [];
     readonly Queue<Turn> _turns = new();                    // guest: turns to run
     readonly Queue<(int due, Command c)> _mine = new();     // host: own orders, held back as long as the guests' need to arrive
     readonly List<Command> _theirs = [], _ai = [];
@@ -201,6 +217,9 @@ public sealed class Session : IDisposable
             case MsgKind.Lobby when Phase is Phase.Lobby or Phase.Playing:
                 if (Net.Lobby.From(m.Lobby, Clean) is { } now) Lobby = now; else Gone("The host sent a broken lobby");
                 break;
+            case MsgKind.Chat when Phase is Phase.Lobby or Phase.Playing:
+                if (Clean(m.Text, MaxChat) is { Length: > 0 } said && Lobby!.SeatOf(m.From) is >= 0 and var from) Said?.Invoke(new(m.From, Lobby.Seats[from].Name, Math.Clamp(m.Team, 0, Math.Max(0, _players - 1)), said, m.On));
+                break;
             case MsgKind.Refuse when Phase == Phase.Connecting: Shut(Clean(m.Text, 120, "The host refused")); break;
             case MsgKind.Bye: Gone(m.Text == null ? $"{_host} left" : Clean(m.Text, 60, "The host ended the connection")); break;
             case MsgKind.Start when Phase == Phase.Lobby && m.Start != null:
@@ -227,6 +246,7 @@ public sealed class Session : IDisposable
             case MsgKind.Note when playing && m.Note is { Kind: NoteKind.Controls or NoteKind.Designer or NoteKind.Stall } n && float.IsFinite(n.Value) && _notes.Count < 50 * _peers.Count:
                 _notes.Add(new(n.Kind, p.Team, Math.Clamp(n.Value, 0, 100000), n.Text == null ? null : Clean(n.Text, 30, "?")));
                 break;
+            case MsgKind.Chat: if (p.Chat.Take()) Pass(p.Id, p.Team, Clean(m.Text, MaxChat), m.On); break;
             case MsgKind.Pause when playing: Ask(m.On, p.Team); break;
             case MsgKind.Ack: p.Acked = Math.Clamp(m.Tick, p.Acked, _tick); break;
             case MsgKind.Sum when playing && _sums.TryGetValue(m.Tick, out var sum): sum.theirs[p.Id] = m.Hash; Compare(m.Tick); break;
@@ -306,6 +326,28 @@ public sealed class Session : IDisposable
         Shut("You left");
     }
 
+    // ---------------------------------------------------------------- chat
+
+    /// <summary>To the own side or to everybody. Outside a match there are no sides yet. False: too many messages in a short time.</summary>
+    public bool Say(string text, bool all)
+    {
+        text = Clean(text, MaxChat);
+        if (Phase is not (Phase.Lobby or Phase.Playing) || text.Length == 0) return true;
+        if (!_chat.Take()) return false;
+        if (IsHost) Pass(0, Team, text, all); else _link!.Send(new(MsgKind.Chat) { Text = text, On = all });
+        return true;
+    }
+
+    /// <summary>The host hands a message on to those it is for, the writer included, so that everybody sees the same order.</summary>
+    void Pass(int id, int team, string text, bool all)
+    {
+        if (text.Length == 0 || Lobby!.SeatOf(id) is not (>= 0 and var seat)) return;
+        all |= Phase != Phase.Playing;
+        bool For(int t) => all || _sides[t] == _sides[team];
+        foreach (var p in _peers) if (For(p.Team)) p.Link.Send(new(MsgKind.Chat) { From = id, Team = team, Text = text, On = all });
+        if (For(Team)) Said?.Invoke(new(id, Lobby.Seats[seat].Name, team, text, all));
+    }
+
     // ---------------------------------------------------------------- lobby
 
     /// <summary>Tells every guest how the lobby looks now.</summary>
@@ -347,7 +389,7 @@ public sealed class Session : IDisposable
 
     void Begin(MatchStart s)
     {
-        _start = s; Team = s.You; _players = s.Players.Length; Phase = Phase.Playing; Stopped = null; Reason = null; PausedBy = -1;
+        _start = s; Team = s.You; _players = s.Players.Length; _sides = [.. s.Players.Select(p => p.Side)]; Phase = Phase.Playing; Stopped = null; Reason = null; PausedBy = -1;
         Lobby!.NoneReady();
         _turns.Clear(); _mine.Clear(); _theirs.Clear(); _ai.Clear(); _notes.Clear(); _sums.Clear(); _paused = new int[_players];
         foreach (var p in _peers) p.Acked = p.Orders = 0;

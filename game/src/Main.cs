@@ -14,6 +14,7 @@ public sealed partial class Main : Node3D
     public Ui Ui = null!;
     public Sfx Sfx = null!;
     public Hud Hud = null!;
+    public Chat Chat = null!;
     public DesignerPanel Designer = null!;
     public PlansPanel Plans = null!;
     public Pad Pad = null!;
@@ -49,7 +50,7 @@ public sealed partial class Main : Node3D
         Ui = new Ui { Paint = Paint, Clicked = () => Sfx.Play("click"), Reword = Reword, Top = u => { Pad.Hints(u); if (Pad.Drives && !Pad.Wheel.IsOpen) u.Pointer(); } }; layer.AddChild(Ui);
         Net = new NetMenu(this); Updates = new UpdateMenu(this);
         Sharing = new Share(LogFolder(), _args.GetValueOrDefault("relay", ShareAddress.Relay));
-        Hud = new Hud(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
+        Hud = new Hud(this); Chat = new Chat(this); Designer = new DesignerPanel(this); Plans = new PlansPanel(this);
         GetWindow().MinSize = new(640, 360);
         Seed = (ulong)Time.GetUnixTimeFromSystem() % 100000;
         if (_args.ContainsKey("scene")) TestSetup();
@@ -289,6 +290,7 @@ public sealed partial class Main : Node3D
     /// <summary>One step back out of whatever is open; with nothing open, drops the selection.</summary>
     public void Back()
     {
+        if (Chat.Back()) return;
         if (!Playing) { if (Updates.IsOpen) Updates.Back(); else if (Net.IsOpen) Net.Back(); else if (_dataOpen) _dataOpen = false; else _settingsOpen = HelpOpen = false; return; }
         if (Plans.IsOpen) Plans.Close();
         else if (Designer.IsOpen) Designer.OnKey(Key.Escape);
@@ -377,6 +379,7 @@ public sealed partial class Main : Node3D
         if (Ui == null) return;
         if (ev is InputEventJoypadButton or InputEventJoypadMotion) { Pad.Feed(ev); return; }
         if (!Pad.Feeding && Pad.Other(ev)) return;
+        if (Chat.Take(ev)) return;
         Ui.Feed(ev);
         if (!Playing || View == null) { if (ev is InputEventKey { Pressed: true } typed) { if (typed.Keycode == Key.F11) { if (!typed.Echo) Borderless(); } else if (typed.Keycode == Key.Escape && !Net.IsOpen) { if (!typed.Echo) Back(); } else Net.OnKey(typed); } return; }
         if (ev is InputEventKey { Pressed: true, Echo: false } k) { OnKey(k); return; }
@@ -592,6 +595,7 @@ public sealed partial class Main : Node3D
         else if (Over) EndScreen(ui);
         else if (_pauseShown = Paused && !Designer.IsOpen) PauseScreen(ui);
         if (_online && !Over) NetState(ui);
+        Chat.Draw(ui);
         Pad.Wheel.Draw(ui);
     }
 
@@ -606,7 +610,8 @@ public sealed partial class Main : Node3D
         "Space  hero   F2  army   F3  factories   F4  idle workers\n" +
         "A  attack-move    R  retreat    Q  sneak (cloaked units)\n" +
         "S  stop    D  hold: stand and fire, never chase\n" +
-        "Tab  go to the last warning    P  pause    F11  full screen\n\n" +
+        "Tab  go to the last warning    P  pause    F11  full screen\n" +
+        "H  quick messages    Enter  write    Shift+Enter  to all\n\n" +
         "1. Workers gather on their own. Build a factory (W).\n" +
         "2. Press G and design a unit from your modules.\n" +
         "3. Send the hero to guarded chests, then bring loot home.\n" +
@@ -627,7 +632,8 @@ public sealed partial class Main : Node3D
             Row(N(Btn.LB) + ", " + N(Btn.RB), "all, visible army", "left", "base, factories") +
             Row(N(Btn.RT), "command wheel", "right", "last warning") +
             Row(N(Btn.LT), "add, queue, several", N(Btn.View), "designer") +
-            Row($"{N(Btn.LT)} + {N(Btn.RT)}", "group wheel", $"{N(Btn.LT)} + {N(Btn.View)}", "shop") + "\n" +
+            Row($"{N(Btn.LT)} + {N(Btn.RT)}", "group wheel", $"{N(Btn.LT)} + {N(Btn.View)}", "shop") +
+            Row("Press left stick", " quick messages, chat", "", "") + "\n" +
             Help[Help.IndexOf("1. Workers", StringComparison.Ordinal)..].Replace(" (W)", "").Replace("Press G and design", "Design").Replace(" (V)", "");
     }
     string HelpText => Pad.Active ? PadHelp() : Help;
@@ -662,7 +668,7 @@ public sealed partial class Main : Node3D
             return;
         }
         if (Updates.IsOpen) { Updates.Draw(ui); return; }
-        if (Net.IsOpen) { Net.Draw(ui); return; }
+        if (Net.IsOpen) { Net.Draw(ui); Chat.Draw(ui); if (Net.InLobby) Pad.Wheel.Draw(ui); return; }
         if (HelpOpen)
         {
             ui.Panel(new(cx - 200, 114, 400, 190)); ui.Text(cx - 190, 120, HelpText, Pal.White);
@@ -687,8 +693,8 @@ public sealed partial class Main : Node3D
     void PauseScreen(Ui ui)
     {
         float cx = ui.Size.X / 2;
-        ui.Panel(new(cx - 200, 30, 400, 246), Pal.LCyan);
-        ui.Text(cx - (_online ? 12 : 18), 36, _online ? "MENU" : "PAUSED", Pal.LCyan); ui.Text(cx - 190, 48, HelpText, Pal.White);
+        ui.Panel(new(cx - 200, 24, 400, 252), Pal.LCyan);
+        ui.Text(cx - (_online ? 12 : 18), 29, _online ? "MENU" : "PAUSED", Pal.LCyan); ui.Text(cx - 190, 40, HelpText, Pal.White);
         if (ui.Button(new(cx - 130, 232, 260, 15), EdgeScroll ? "SCROLL AT SCREEN EDGE: ON" : "SCROLL AT SCREEN EDGE: OFF", on: EdgeScroll, tip: "Also keeps the pointer inside the window while you play")) { EdgeScroll = !EdgeScroll; SaveSettings(); }
         bool match = !W.Options.Arena;
         float x = cx - (match ? 175 : 130);
@@ -699,7 +705,14 @@ public sealed partial class Main : Node3D
         if (match && Next(_giveUp ? "REALLY?" : "SURRENDER", Many && W.Teams.Any(t => t.Index != Me && t.Human && !t.GaveUp && !t.Out && W.Allied(t.Index, Me)) ? "The AI plays on for you. Your side gives up once every person on it has." : "Give up. Saves the match log and shows the result and everybody's plans.", Pal.LRed)) { if (_giveUp) { Send(new() { Type = CommandType.Surrender }); Paused = false; } else _giveUp = true; }
         if (_online) { if (Next(held ? "GO ON" : "PAUSE", $"Stops the match for everybody. Anybody can go on. {Net.Session?.PausesLeft(Me)} pauses left. (P)")) PauseMatch(); }
         else if (Next("RESTART")) { Start(W.Options.Arena, _setup); return; }
-        if (Next(_online ? "LEAVE" : "MENU", _online ? Net.Session?.IsHost == true ? "You host: this ends the match for everybody" : Many ? "The AI plays on for you" : "Ends the match and tells the other player" : null)) Leave();
+        if (Next(_online ? "LEAVE" : "MENU", _online ? Net.Session?.IsHost == true ? "You host: this ends the match for everybody" : Many ? "The AI plays on for you" : "Ends the match and tells the other player" : null)) { Leave(); return; }
+        if (Chat.Others.ToList() is not { Count: > 0 } others) return;
+        ui.Panel(new(cx - 200, 279, 400, 20), Pal.LCyan); ui.Text(cx - 190, 285, "MUTE", Pal.Grey);
+        for (int i = 0; i < others.Count; i++)
+        {
+            var (id, team) = others[i];
+            if (ui.Button(new(cx - 155 + i * 95, 281, 90, 16), Names[team], on: Chat.Muted(id), tip: "Hides everything this player writes", colour: Pal.Team(team))) Chat.Mute(id);
+        }
     }
 
     void EndScreen(Ui ui)
@@ -1270,6 +1283,16 @@ public sealed partial class Main : Node3D
         foreach (string b in new[] { "TEAMS AND FREE-FOR-ALL", "FREE-FOR-ALL", "2 V 2", "START" }) foreach (var _ in Push(b)) yield return 0;
         Check("a match of two teams starts", Playing && !Online && W.Teams.Length == 4 && W.Allied(0, 1) && !W.Allied(0, 2) && W.Map.Size == 112 && Names[1] == "Red AI");
         Check("everybody has a colour", W.Teams.Select(t => Pal.Team(t.Index)).SequenceEqual([Pal.LCyan, Pal.LRed, Pal.Yellow, Pal.LGreen]) && Pal.Side(1) == Pal.LGreen && Pal.Side(2) == Pal.LRed);
+        Press(Key.H); yield return 0;
+        Check("H opens the quick messages", Pad.Wheel is { IsOpen: true, What: Game.Wheel.Kind.Chat });
+        Press(Key.Key1); yield return 0; Skip(0.2f); yield return 0;
+        Check("a number sends one to the side", !Pad.Wheel.IsOpen && Hud.Said("You: ATTACK HERE") && My.Said.what == Sim.Signal.Attack);
+        Skip(1); Press(Key.H); yield return 0; foreach (var _ in Click(new(Ui.Size.X / 2 - 90 + 60, (Ui.Size.Y - Hud.BarH) / 2 + 4))) yield return 0; Skip(0.2f); yield return 0;
+        Check("so does a click", !Pad.Wheel.IsOpen && My.Said.what == Sim.Signal.FallBack);
+        Skip(1); foreach (var _ in new[] { JoyButton.LeftStick }) { Joy(_, true); yield return 0; Joy(_, false); yield return 0; }
+        Axis(JoyAxis.LeftX, 0.7f); Axis(JoyAxis.LeftY, -0.7f); yield return 0; Axis(JoyAxis.LeftX, 0); Axis(JoyAxis.LeftY, 0); yield return 0;
+        Joy(JoyButton.A, true); yield return 0; Joy(JoyButton.A, false); yield return 0; Skip(0.2f); yield return 0;
+        Check("and the left stick with A", !Pad.Wheel.IsOpen && My.Said.what == Sim.Signal.Help);
         foreach (var _ in Push("F")) yield return 0;
         Check("the minimap switches to friend and foe", Hud.FriendFoe);
         W.Find(My.BaseId)!.Hp = 0; Skip(0.2f); yield return 0;

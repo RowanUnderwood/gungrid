@@ -104,7 +104,7 @@ public sealed class Pad
     /// </summary>
     public bool Other(InputEvent ev)
     {
-        if (ev is InputEventKey { Pressed: true }) { Active = false; Wheel.Close(); }
+        if (ev is InputEventKey { Pressed: true }) { Active = false; if (Wheel.What != Game.Wheel.Kind.Chat) Wheel.Close(); }
         if (ev is InputEventMouseButton && Look != Family.Deck && Time.GetTicksMsec() - _lastUsed > 2000) Active = false;
         if (ev is not InputEventMouse || !Drives) return false;
         Drives = false;
@@ -209,6 +209,7 @@ public sealed class Pad
             {
                 case JoyButton.A: Wheel.Run(); _spent = true; break;
                 case JoyButton.B: Wheel.Close(); _spent = true; break;
+                case JoyButton.LeftStick: if (Wheel.What == Game.Wheel.Kind.Chat) Wheel.Close(); break;
                 case JoyButton.X: Wheel.Second(); break;
                 case JoyButton.Y: Wheel.Third(); break;
                 case JoyButton.DpadLeft or JoyButton.LeftShoulder: Wheel.Turn(-1); break;
@@ -229,6 +230,7 @@ public sealed class Pad
                 else if (m.Playing && m.Plans.IsOpen) m.Plans.Flip();
                 else if (m.InWorld) Fighters(b);
                 break;
+            case JoyButton.LeftStick: if (!_pressing) m.Chat.OpenWheel(); break;
             case JoyButton.RightStick: if (m.InWorld) m.Centre(m.Selected); break;
             case JoyButton.Start:
                 if (!m.Playing || m.Over) { if (m.Playing && m.Plans.IsOpen) m.Plans.Close(); break; }
