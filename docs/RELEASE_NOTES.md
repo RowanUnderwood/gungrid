@@ -8,6 +8,10 @@ Prototype for playtesting. **All players of a multiplayer match need the same ve
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
 
+New in 0.2.1:
+- Hero gear is put on when you leave the hero's grid, also without the button, which now says EQUIP. Before, parts taken off looked gone, but the hero kept using them until you pressed SAVE.
+- To get this version from 0.1.3 or later, use *Check for updates* in the main menu. Everybody in a multiplayer match has to update.
+
 New in 0.2.0:
 - Multiplayer for two to four: two against two, free-for-all, or together against the AI. The host sets sides, colours and damage in the new lobby and can give any seat to the AI.
 - A second map for it, Vesta Cross, with four bases.
@@ -16,7 +20,6 @@ New in 0.2.0:
 - When a guest leaves a match of three or more, the AI takes over and the match goes on.
 - Damage of x1.25, x1.5 or x2 for a weaker player, visible to everybody in the lobby.
 - Chat: Enter to the team, Shift+Enter to everybody. H, or a press on the left stick, opens quick messages such as ATTACK HERE and HELP ME, which AI team mates follow.
-- Multiplayer works only with other computers on 0.2.0.
 
 New in 0.1.4:
 - *Open the port for me* now closes the port again when you quit right after hosting. Before, it could stay open on the router. If you used it in an older version, look for a leftover "GunGrid" rule for port 7780 in your router and remove it.

@@ -39,7 +39,30 @@ public sealed class DesignerPanel(Main m)
         if (!_loaded || want != _editing || !Dirty) Load(want);
     }
 
-    public void Close() { PutBack(); IsOpen = false; }
+    public void Close()
+    {
+        PutBack();
+        if (EquipDraft()) Discard();
+        IsOpen = false;
+    }
+
+    /// <summary>Hero gear needs no saving: what is on the grid is put on when the player leaves it. A layout that does not work stays a draft.</summary>
+    bool EquipDraft()
+    {
+        if (!IsOpen || !_loaded || _editing != -1 || !Dirty || m.Over || m.My.Out || m.My.GaveUp) return false;
+        var d = new Design(_grid, _draft);
+        if (!d.Valid) { m.Hud.Say($"Hero keeps the old gear: {d.Error}"); m.Sfx.Play("error"); return false; }
+        Equip();
+        return true;
+    }
+
+    void Equip()
+    {
+        m.Send(new() { Type = CommandType.EquipHero, Layout = Layout() });
+        m.Sfx.Play("built"); m.Hud.Say("Hero equipped");
+    }
+
+    LayoutItem[] Layout() => [.. _draft.Where(p => p.Def.Id != "body_hero").Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot))];
 
     /// <summary>Forgets everything. Module ids mean other modules in the next match.</summary>
     public void Reset() { IsOpen = _loaded = false; _editing = _scroll = 0; _filter = -1; _base = null; _held = null; _heldFrom = null; _draft.Clear(); _drafts.Clear(); }
@@ -56,7 +79,7 @@ public sealed class DesignerPanel(Main m)
         if (_loaded)
         {
             PutBack();
-            if (Dirty) _drafts[_editing] = new(_grid, _name, [.. _draft]); else _drafts.Remove(_editing);
+            if (Dirty && (id == _editing || !EquipDraft())) _drafts[_editing] = new(_grid, _name, [.. _draft]); else _drafts.Remove(_editing);
         }
         _editing = id; _base = SavedVersion; _loaded = true; _held = null; _heldFrom = null; _draft.Clear();
         if (_base == null) _editing = 0;
@@ -110,7 +133,7 @@ public sealed class DesignerPanel(Main m)
         Wheel.Slice? Grid(int g) => _editing == -1 ? null : new($"GRID {g}x{g}", g <= MaxGrid ? "Size of the grid" : $"Needs a tier {g / 2 - 1} factory", () => Size(g), g <= MaxGrid, _grid == g);
         var tools = new Wheel.Slice?[]
         {
-            new("SAVE", "Save. Units already built keep the old design.", Save, new Design(_grid, _draft).Valid, Colour: Pal.LGreen),
+            new(SaveName, SaveTip, Save, new Design(_grid, _draft).Valid, Colour: Pal.LGreen),
             new("AUTO FILL", "Fill the grid with a good layout from the modules you have", Auto),
             new("NEW DESIGN", "Start a new design", () => Load0(0), Colour: Pal.LCyan),
             m.W.Options.Arena ? null : new("HERO", "Hero equipment", () => Load0(-1), Colour: Pal.Yellow),
@@ -123,6 +146,9 @@ public sealed class DesignerPanel(Main m)
         return [.. tools, .. m.My.Designs.Values.Take(8).Select(d => new Wheel.Slice(d.Name, "Change this design", () => Load0(d.Id), On: _editing == d.Id))];
     }
 
+    string SaveName => _editing == -1 ? "EQUIP" : "SAVE";
+    string SaveTip => _editing == -1 ? "Equip the hero (Enter). Closing does the same." : "Save (Enter). Units already built keep the old design.";
+
     void Save()
     {
         PutBack();
@@ -130,12 +156,13 @@ public sealed class DesignerPanel(Main m)
         if (_editing == 0 && m.My.Designs.Count >= World.MaxDesigns) { m.Hud.Say("Design slots are full: scrap one first"); m.Sfx.Play("error"); return; }
         var d = new Design(_grid, _draft, _name);
         if (!d.Valid) { m.Hud.Say(d.Error!); m.Sfx.Play("error"); return; }
-        var layout = _draft.Where(p => p.Def.Id != "body_hero").Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot)).ToArray();
-        if (_editing == -1) m.Send(new() { Type = CommandType.EquipHero, Layout = layout });
-        else m.Send(new() { Type = CommandType.SaveDesign, Arg = _editing, Grid = _grid, Text = _name.Length > 0 ? _name : AutoName(d), Layout = layout });
-        m.Sfx.Play("built");
-        m.Hud.Say(_editing == -1 ? "Hero equipped" : "Design saved. Build it from a factory.");
-        if (d.Body == BodyType.Structure) m.Hud.Say("Turret saved. A worker can build it.");
+        if (_editing == -1) Equip();
+        else
+        {
+            m.Send(new() { Type = CommandType.SaveDesign, Arg = _editing, Grid = _grid, Text = _name.Length > 0 ? _name : AutoName(d), Layout = Layout() });
+            m.Sfx.Play("built");
+            m.Hud.Say(d.Body == BodyType.Structure ? "Turret saved. A worker can build it." : "Design saved. Build it from a factory.");
+        }
         Discard();
         Close();
     }
@@ -238,7 +265,7 @@ public sealed class DesignerPanel(Main m)
         ui.Text(x, y + 102, Ui.Wrap(_draft.Count == 0 ? "Pick a body to start" : d.Error ?? idle ?? "Ready", 21), !d.Valid ? Pal.LRed : idle != null ? Pal.Yellow : Pal.LGreen);
 
         float by = y + 128;
-        if (ui.Button(new(x, by, 62, 15), "SAVE", d.Valid, tip: "Save (Enter). Units already built keep the old design.", colour: Pal.LGreen)) { Save(); return; }
+        if (ui.Button(new(x, by, 62, 15), SaveName, d.Valid, tip: SaveTip, colour: Pal.LGreen)) { Save(); return; }
         if (ui.Button(new(x + 64, by, 62, 15), "AUTO", tip: "Fill the grid with a good layout from the modules you have")) Auto();
         if (ui.Button(new(x, by + 17, 62, 15), "CLEAR", _draft.Count > 0)) { _draft.RemoveAll(p => p.Def.Id != "body_hero"); _held = null; _heldFrom = null; }
         if (_editing > 0 && ui.Button(new(x + 64, by + 17, 62, 15), "SCRAP", tip: "Dismantle this design. Its modules return at once; units already built stay.", colour: Pal.LRed)) { m.Send(new() { Type = CommandType.Dismantle, Arg = _editing }); Discard(); Load(0); return; }

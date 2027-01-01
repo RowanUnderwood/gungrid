@@ -18,7 +18,7 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **Siege Anchor:** locks a walker or rover for +50% damage and +40% range. It gives no sight, so it needs a scout.
 - **AI after a failed attack:** goes for outlying buildings it has seen; if there are none, it returns by another route, with other units, or stronger. It then saves for its new main design, buys the first Flyer Chassis or Sensor Mast on offer, and prefers designs with one if it died below high ground.
 - **Cap:** body 1, weapon 2, passive 1, connector 0. Depots raise it.
-- **Dismantling or changing a design:** removed modules come back at once; units already built stay, queued ones are refunded. The designer keeps one unsaved draft per design until the match ends.
+- **Dismantling or changing a design:** removed modules come back at once; units already built stay, queued ones are refunded. The designer keeps one unsaved draft per design until the match ends. Hero gear needs no saving: it is put on when the player leaves the hero's grid.
 - **Retreat:** units with loot go to the main base, all others to the nearest base or depot in a straight line.
 - **Sneak:** a group with cloaks moves at the speed of its slowest unit and never fires, also when hit, then waits in ambush for the next order. Firing drops a cloak for 2 seconds, a hit for 1.
 - **Ambush:** the first volley out of the cloak does 50% more damage, if the unit has not fired for 5 seconds and the target's side has not detected it.

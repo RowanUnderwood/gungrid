@@ -1252,6 +1252,25 @@ public sealed partial class Main : Node3D
         Check("scrapped modules are back at once", My.Designs.Count == 0 && My.Modules.Values.All(o => o.State == ModuleState.Pool));
         Press(Key.G); yield return 0;
 
+        // Hero gear is put on when the player leaves it, with or without the button.
+        bool Worn(int parts) => My.HeroDesign.Placements.Count == parts && W.Find(My.HeroId)!.Design == My.HeroDesign && My.Modules.Values.Count(o => o.State == ModuleState.Used) == parts - 1;
+        Designer.Open(-1); Designer.Auto(); yield return 0;
+        int gear = Designer.Parts;
+        Press(Key.G); yield return 0; Skip(0.2f); yield return 0;
+        Check("closing the designer equips the hero", !Designer.IsOpen && gear > 1 && Worn(gear));
+        Designer.Open(-1); yield return 0; yield return 0;
+        Check("the hero tab shows the gear", Designer.Parts == gear && !Designer.Dirty);
+        foreach (var _ in Click(Below(0, 1) - new Vector2(0, 18))) yield return 0;
+        Check("hero grid cleared", Designer.Parts == 1 && Designer.Dirty);
+        Press(Key.G); yield return 0; Skip(0.2f); yield return 0;
+        Check("gear taken off the grid is off the hero", Worn(1));
+        Designer.Open(-1); Designer.Auto(); yield return 0;
+        Designer.Open(0); yield return 0; Skip(0.2f); yield return 0;
+        Check("so does changing to a design", Designer.IsOpen && Worn(gear));
+        Designer.Open(-1); yield return 0;
+        foreach (var _ in Click(Below(0, 1) - new Vector2(0, 18))) yield return 0;
+        Press(Key.G); yield return 0; Skip(0.2f); yield return 0;
+
         var spy = W.SpawnUnit(0, new Design(4, [Put("body_walk", 1, 1), Put("wpn_cannon", 1, 0), Put("pas_stealth", 0, 1)], "Spy"), new NVec(20, 58));
         View.Focus = new(20, 57); Select([spy.Id]); yield return 0; yield return 0;
         Press(Key.Q); yield return 0;
