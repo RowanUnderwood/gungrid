@@ -64,7 +64,10 @@ From the first match between two people (seed 49958, 30 minutes): armies were lu
 - Load on a Steam Deck: four AIs take 0.2 ms per tick on average and 15 ms at worst, eight take 0.5 and 21 ms. A tick may take 33 ms. The game drew 800 units in 7.4 ms on average, 14.5 at worst.
 - Four copies on one Steam Deck, with windows, played to the end with identical logs. Leaving, AI takeover, chat, pause and surrender in teams are part of `PLAYERS=4 tools/nettest.sh`.
 - First match by a person (seed 53554, 2 v 2 with an AI team mate, both at x2 damage): won at 6:56. The team mate built 20 units to the player's 10.
-- Not tried yet: several real computers, how the map and the AI team mate feel, chat with Steam's keyboard, flicker on the new map.
+- First match on four real computers (seed 78005, free-for-all on Vesta Cross, LAN): one with Windows x64, a Steam Deck and two with Linux x64. It ran for 62:25 with a ping of 4 ms on average, 57 at worst, and one wait of 0.5 s for each guest.
+- That match showed that the hero kept using gear that was taken off the grid but not saved. Since 0.2.1 the gear is put on when the player leaves the hero's grid. Confirmed by hand.
+- The update from 0.2.0 to 0.2.1 from the main menu worked on all the test computers.
+- Not tried yet: how the map and the AI team mate feel, chat with Steam's keyboard, flicker on the new map.
 
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
