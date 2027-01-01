@@ -69,6 +69,20 @@ From the first match between two people (seed 49958, 30 minutes): armies were lu
 - The update from 0.2.0 to 0.2.1 from the main menu worked on all the test computers.
 - Not tried yet: how the map and the AI team mate feel, chat with Steam's keyboard, flicker on the new map.
 
+## Medic and Time Bubble, 1 January 2027
+Armies of equal cost, five guns, two bodies, 5 to 20 fighters, 720 fights each (`GunGrid.Headless support 12`). Share won against guns only:
+
+| | One per five fighters, without guns | The same with two modules | On every gun unit |
+|---|---|---|---|
+| Repair Beam | 63% | 84% | 43% |
+| Time Bubble | 61% | 51% | 46% |
+
+- So a specialist pays and putting the module on everything does not. Two Repair Beams on one medic are the strongest choice; watch whether that is too much.
+- In fights of 30 seconds or more the charge always ran out, in those under 10 seconds in 18% (medic) and 43% (bubble).
+- With both modules left out of the loot, the 300 reference seeds ended exactly as in 0.2.1.
+- 900 AI duels: 439 : 438 by side, 23 undecided, median 11.4 minutes (before 141 : 151 of 300, 8, 11.9). 300 matches 2 v 2: 138 : 149, 13 undecided (before 125 : 154, 21). Sieges broken: 55 of 60 (before 54).
+- Not judged by a person yet: whether beam and ring are clear in a crowd, and whether the abilities feel right without a button.
+
 ## Open
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
 - Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen.

@@ -266,9 +266,10 @@ public sealed partial class WorldView : Node3D
             // Team mates carry a white mark, so that their colour need not be learned.
             if (e.Team < World.Neutral && e.Team != ViewTeam && _w.Allied(e.Team, ViewTeam))
                 Cube(at + Vector3.Up * (e.Kind switch { Kind.Base => 2.75f, Kind.Factory => 2.1f, _ => 1.05f }), Vector3.One * (e.IsBuilding ? 0.26f : 0.15f), Pal.White, MathF.PI / 4);
+            if (e.Support) DrawSupport(e, at, ground, alpha);
             if (now(e)) Cube(at + Vector3.Up * 0.75f, Vector3.One * 0.1f, Pal.LBlue);
         }
-        bool now(Entity e) => e.SlowUntil > _w.Seconds;
+        bool now(Entity e) => e.SlowUntil > _w.Seconds || e.Bubbled;
         foreach (int id in _views.Keys.Where(id => !alive.Contains(id)).ToList()) { _views[id].Node.QueueFree(); _views.Remove(id); }
 
         // Projectiles
@@ -316,6 +317,44 @@ public sealed partial class WorldView : Node3D
             Cube(p.Pos, Vector3.One * p.Size, p.Colour);
         }
         _shadows.VisibleInstanceCount = _shadow;
+    }
+
+    /// <summary>A thin closed circle on the ground. RingAt grows thicker with its radius.</summary>
+    void Edge(Vector3 centre, float r, Color c)
+    {
+        int n = (int)(r * 12);
+        for (int i = 0; i < n; i++)
+        {
+            float a = i * MathF.Tau / n; var p = new NVec(centre.X + MathF.Cos(a) * r, centre.Z + MathF.Sin(a) * r);
+            if (p.X < 0 || p.Y < 0 || p.X >= _w.Map.Size || p.Y >= _w.Map.Size) continue;
+            Cube(new(p.X, Ground.HeightAt(p) + 0.09f, p.Y), new(0.08f, 0.05f, MathF.Tau * r / n * 1.05f), c, -a);
+        }
+    }
+
+    /// <summary>The beam of a medic, the ring of a bubble, and for the own side a bar with the charge left.</summary>
+    void DrawSupport(Entity e, Vector3 at, Vector3 ground, float alpha)
+    {
+        if (e.PatientId != 0 && _w.Find(e.PatientId) is { } o && Shown(o))
+        {
+            Vector3 a = at + Vector3.Up * 0.55f, b = PosOf(o, alpha) + Vector3.Up * 0.35f, way = b - a;
+            float flat = new Vector2(way.X, way.Z).Length();
+            Cube((a + b) / 2, new(way.Length(), 0.08f, 0.08f), Pal.LGreen, -MathF.Atan2(way.Z, way.X), MathF.Atan2(way.Y, flat));
+            Cube(b, Vector3.One * 0.2f, Pal.White, _w.Tick * 0.2f);
+        }
+        // The ring blinks shortly before the bubble ends.
+        if (e.BubbleOn && (e.BubbleCharge > 1.5f || _w.Tick / 4 % 2 == 0)) Edge(ground, e.BubbleRadius, Pal.Team(e.Team));
+        if (!_w.Allied(e.Team, ViewTeam)) return;
+        float up = 0.95f;
+        var right = new Vector3(1, 0, -1).Normalized(); // level on the screen
+        void Charge(float share, bool waits, Color c)
+        {
+            const float w = 0.7f;
+            Cube(at + Vector3.Up * up, new(w, 0.07f, 0.07f), Pal.Dark, MathF.PI / 4);
+            if (share > 0.02f) Cube(at + Vector3.Up * (up + 0.01f) - right * (w * (1 - share) / 2), new(w * share, 0.09f, 0.09f), waits ? Pal.Grey : c, MathF.PI / 4);
+            up += 0.16f;
+        }
+        if (e.HealMax > 0) Charge(e.HealCharge / e.HealMax, e.HealWaits, Pal.LGreen);
+        if (e.BubbleMax > 0) Charge(e.BubbleCharge / e.BubbleMax, e.BubbleWaits, Pal.LBlue);
     }
 
     /// <summary>

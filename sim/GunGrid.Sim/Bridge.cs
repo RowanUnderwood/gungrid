@@ -19,7 +19,7 @@ public static class Observer
     static object Stats(Design d) => new
     {
         id = d.Id, name = d.Name, grid = d.GridSize, body = d.Body, carbon = d.Stats.Carbon, silicon = d.Stats.Silicon, cap = d.Stats.Cap,
-        hp = R(d.Stats.MaxHp), shield = R(d.Stats.MaxShield), speed = R(d.Stats.Speed), range = R(d.Stats.MaxRange),
+        hp = R(d.Stats.MaxHp), shield = R(d.Stats.MaxShield), speed = R(d.Stats.Speed), range = R(d.Stats.MaxRange), heal = R(d.Stats.HealMax), bubble = R(d.Stats.BubbleMax),
         dps = Enumerable.Range(0, 4).Select(i => R(d.Stats.DisplayDps(i))),
         layout = d.Placements.Select(p => new { uid = p.Module.Uid, id = p.Def.Id, x = p.X, y = p.Y, rot = p.Rot }),
     };
@@ -36,7 +36,7 @@ public static class Observer
             shop = t.Shop.Select(o => o == null ? null : new { carbon = o.Carbon, silicon = o.Silicon, module = Module(o.Module) }),
             entities = w.Entities.Where(e => w.CanSee(team, e)).Select(e => new
             {
-                id = e.Id, team = e.Team, kind = e.Kind, x = R(e.Pos.X), y = R(e.Pos.Y), hp = R(e.Hp), maxHp = R(e.MaxHp), shield = R(e.Shield),
+                id = e.Id, team = e.Team, kind = e.Kind, x = R(e.Pos.X), y = R(e.Pos.Y), hp = R(e.Hp), maxHp = R(e.MaxHp), shield = R(e.Shield), heal = e.HealMax > 0 && e.Team == team ? R(e.HealCharge) : (float?)null, bubble = e.BubbleMax > 0 && e.Team == team ? R(e.BubbleCharge) : (float?)null,
                 facing = R(e.Facing), body = e.Body, design = e.Design?.Name, tier = e.Tier, order = e.Team == team ? e.Order.Type : (OrderType?)null, target = e.TargetId,
                 done = e.Done, upgrading = e.UpgradeLeft > 0 ? R(e.UpgradeLeft) : (float?)null, canLock = e.CanLock ? e.LockWanted : (bool?)null, queue = e.Team == team && e.IsBuilding ? e.Production : null, carried = e.Team == team ? e.Carried.Select(m => m.Def.Id) : null,
                 item = e.Item == null ? null : Module(e.Item), silicon = e.Kind == Kind.Resource ? e.IsSilicon : (bool?)null, amount = e.Kind == Kind.Resource ? e.Amount : (int?)null,

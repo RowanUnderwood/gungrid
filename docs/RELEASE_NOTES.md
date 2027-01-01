@@ -8,6 +8,13 @@ Prototype for playtesting. **All players of a multiplayer match need the same ve
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
 
+New in 0.3.0:
+- Repair Beam, a new passive: its unit heals hurt units near by, but cannot fire meanwhile. Build a medic without guns; it stays behind your army.
+- Time Bubble, a new passive: slows enemies and their shots around its unit, and weakens those shots.
+- Both work by themselves, run empty in a longer fight and recharge slowly. A bar above the unit shows what is left.
+- The AI builds medics too.
+- Everybody in a multiplayer match has to update. Match logs from older versions no longer replay exactly.
+
 New in 0.2.1:
 - Hero gear is put on when you leave the hero's grid, also without the button, which now says EQUIP. Before, parts taken off looked gone, but the hero kept using them until you pressed SAVE.
 - To get this version from 0.1.3 or later, use *Check for updates* in the main menu. Everybody in a multiplayer match has to update.

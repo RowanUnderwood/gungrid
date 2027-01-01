@@ -62,6 +62,8 @@ public sealed class Entity
     /// <summary>Whom this unit heals at the moment, or 0. Its guns are silent meanwhile.</summary>
     public int PatientId;
     internal bool HealWait, BubbleWait; internal int LeaderId, BubbleSeen, HealedBy, HealedTick = -1000;
+    /// <summary>Empty: waits for a quarter of the charge.</summary>
+    public bool HealWaits => HealWait; public bool BubbleWaits => BubbleWait;
     /// <summary>In an enemy's bubble this tick.</summary>
     public bool Bubbled;
     public bool Support => HealMax > 0 || BubbleMax > 0;

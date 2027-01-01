@@ -55,6 +55,8 @@ public sealed partial class Sfx : Node
         _sounds["chest"] = Make(Wave.Square, 440, 460, 0.6f, 0.35f, 0, 1.5f, 0.3f);
         _sounds["pickup"] = Make(Wave.Square, 660, 670, 0.2f, 0.3f, 0, 1.5f, 0.35f);
         _sounds["built"] = Make(Wave.Square, 330, 335, 0.35f, 0.3f, 0, 1.33f, 0.4f);
+        _sounds["heal"] = Make(Wave.Sine, 500, 900, 0.3f, 0.2f);
+        _sounds["bubble"] = Make(Wave.Sine, 420, 130, 0.45f, 0.35f);
         _sounds["click"] = Make(Wave.Square, 800, 700, 0.04f, 0.2f);
         _sounds["place"] = Make(Wave.Square, 300, 420, 0.07f, 0.3f);
         _sounds["error"] = Make(Wave.Saw, 160, 120, 0.2f, 0.3f);
