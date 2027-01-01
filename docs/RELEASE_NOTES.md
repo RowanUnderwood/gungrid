@@ -8,6 +8,13 @@ Prototype for playtesting. **All players of a multiplayer match need the same ve
 
 How to install, how to play together and how to send match logs: see the [README](https://github.com/RowanUnderwood/gungrid#install).
 
+New in 0.4.0:
+- Tiled ground art in the strict 16-colour Tandy palette, with distinct biomes for Ceres Cut (volcanic basalt and iron slag) and Vesta Cross (brutalist concrete and moss).
+- Separate panel textures for each building type (Command Base, Factory, Supply Depot and Shop), tinted to each player's colour. Units stay untextured for combat readability.
+- Redesigned Command Base: an asymmetric HQ compound with an octagonal reactor core, bridge visor, loading bay, comms spire and sensor annex.
+- Explored fog now darkens terrain through the palette instead of blacking out pixels in a dither; scrolling returns to 1-pixel steps for LCD testing on laptops and Steam Deck.
+- Use *Check for updates* in the main menu to update. Everybody in a multiplayer match needs the same version.
+
 New in 0.3.1:
 - A bunker with Self-Replicator makes its first copy only after it has been built. Before, the time already ran on the building site.
 - At the maximum module cap of 200 the message says so, instead of asking for more depots.

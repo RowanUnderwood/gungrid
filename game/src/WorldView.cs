@@ -8,7 +8,7 @@ namespace GunGrid.Game;
 public sealed partial class WorldView : Node3D
 {
     sealed class View { public MeshInstance3D Node = null!; public Mesh? Mesh; public int Flash = -100; public bool FlashOn, GhostOn, Spent, Air; }
-    static readonly StringName FlashParam = "flash", GhostParam = "ghost", ScrollParam = "scroll"; // cached: creating these per call feeds the garbage collector
+    static readonly StringName FlashParam = "flash", GhostParam = "ghost"; // cached: creating these per call feeds the garbage collector
     struct Particle { public Vector3 Pos, Vel; public float Life, Size, Gravity; public Color Colour; }
 
     public const float FlyHeight = 1.7f;
@@ -37,10 +37,15 @@ public sealed partial class WorldView : Node3D
     public void Load(World w)
     {
         _w = w;
-        Ground = new TerrainView(); AddChild(Ground); Ground.Build(w.Map);
+        string biome = !w.Options.Arena && w.Options.Map == Map.Large ? "vesta" : "ceres";
+        Ground = new TerrainView(); AddChild(Ground); Ground.Build(w.Map, biome);
         Camera = new Camera3D { Projection = Camera3D.ProjectionType.Orthogonal, Near = 1, Far = 160, KeepAspect = Camera3D.KeepAspectEnum.Height };
         AddChild(Camera);
         _unitMat = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/unit.gdshader") };
+        _unitMat.SetShaderParameter("tex_base", Textures.Get("struct_base.png"));
+        _unitMat.SetShaderParameter("tex_factory", Textures.Get("struct_factory.png"));
+        _unitMat.SetShaderParameter("tex_depot", Textures.Get("struct_depot.png"));
+        _unitMat.SetShaderParameter("tex_shop", Textures.Get("struct_shop.png"));
         var flat = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/flat.gdshader") };
         _cubes = Multi(new BoxMesh { Size = Vector3.One, Material = flat }, 12000);
         _shadows = Multi(new PlaneMesh { Size = Vector2.One, Material = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/shadow.gdshader") } }, 2400);
@@ -81,14 +86,13 @@ public sealed partial class WorldView : Node3D
     public float PixelsPerUnit => GetViewport().GetVisibleRect().Size.Y / ViewHeight;
 
     /// <summary>
-    /// Camera step in game pixels. Many LCDs (Steam Deck, laptops) are too slow for the terrain dither: an odd step swaps most dark
-    /// and lit ground pixels at once and the ground flickers. Steps of two keep most of them. See docs/ART.md.
+    /// Camera step in game pixels. Set back to 1 now that ground art and explored fog have no fine 1px dither (see docs/ART.md).
     /// </summary>
-    const int CameraStep = 2;
+    const int CameraStep = 1;
 
     void PlaceCamera()
     {
-        // Snap the view to whole pixels, so the terrain dither and pixel edges stay still while scrolling.
+        // Snap the view to whole pixels, so tile edges stay crisp while scrolling.
         float ppu = PixelsPerUnit, half = 0.5f;
         const int step = CameraStep;
         var f = new Vector3(Focus.X, 0, Focus.Y);
@@ -98,10 +102,7 @@ public sealed partial class WorldView : Node3D
         var back = new Vector3(1, 0, 1).Normalized() * MathF.Cos(MathF.PI / 6) + Vector3.Up * 0.5f;
         Camera.Size = ViewHeight;
         Camera.LookAtFromPosition(g + back * 70, g, Vector3.Up);
-        Ground.Material.SetShaderParameter(ScrollParam, new Vector2(Mod4(sx), Mod4(-sy)));
     }
-
-    static float Mod4(float v) => ((v % 4) + 4) % 4;
 
     public void Pan(Vector2 pixels)
     {

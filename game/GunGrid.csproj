@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="assets/glyphs.png" LogicalName="glyphs.png" />
+    <EmbeddedResource Include="assets/textures/*.png" LogicalName="textures/%(Filename)%(Extension)" />
     <ProjectReference Include="..\sim\GunGrid.Sim\GunGrid.Sim.csproj" />
     <ProjectReference Include="..\sim\GunGrid.Net\GunGrid.Net.csproj" />
   </ItemGroup>

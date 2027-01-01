@@ -10,3 +10,4 @@ RTS prototype: players design units on a grid from looted modules. Design brief:
 - MIT license. Do not copy code from GPL projects.
 - Do not depend on files in other projects on H:. Copy what is needed.
 - Before adding ground art or changing terrain dither, fog or camera scrolling, read `docs/ART.md` (LCD flicker on Steam Deck and laptops).
+- Tiled ground and structure textures live in `game/assets/textures/` (embedded lossless PNGs via `GunGrid.csproj` / `Textures.cs`, no Godot VRAM compression) and are authored with the standalone ComfyUI studio in `tools/textures/`.

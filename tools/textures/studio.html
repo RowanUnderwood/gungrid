@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>GunGrid Texture Studio</title>
+<style>
+  :root {
+    --bg: #111318;
+    --panel: #191d25;
+    --panel2: #222834;
+    --border: #31394a;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #55ffff;
+    --accent2: #55ff55;
+    --warn: #ffff55;
+    --danger: #ff5555;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  .app { display: grid; grid-template-columns: 1fr 410px; height: 100vh; }
+
+  /* Left viewport column */
+  .viewport-col { display: flex; flex-direction: column; min-width: 0; background: #000; position: relative; }
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .topbar .sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+  .group-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  button, select {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 4px 9px; font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: #56637e; background: #2a3140; }
+  button.active { border-color: var(--accent); color: var(--accent); background: #142a30; }
+  button.primary { background: #16444b; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #1c5861; }
+  button.export-btn { background: #173a1d; border-color: var(--accent2); color: var(--accent2); font-weight: 600; }
+  button.export-btn:hover { background: #1f4f28; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .canvas-wrap {
+    flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center;
+    background: #000;
+  }
+  canvas#gl {
+    width: 100%; height: 100%; display: block; object-fit: contain;
+    image-rendering: pixelated; image-rendering: crisp-edges;
+    cursor: grab;
+  }
+  canvas#gl.exact640 {
+    width: 100%; height: auto; max-height: 100%; aspect-ratio: 16 / 9;
+  }
+  canvas#gl.dragging { cursor: grabbing; }
+  .hud-overlay {
+    position: absolute; left: 10px; bottom: 10px; pointer-events: none;
+    background: rgba(12, 14, 18, 0.82); border: 1px solid var(--border);
+    padding: 5px 9px; border-radius: 5px; font: 11px ui-monospace, Consolas, monospace; color: var(--muted);
+  }
+  .toast {
+    position: absolute; right: 14px; bottom: 14px;
+    background: #16242a; border: 1px solid var(--accent); color: var(--text);
+    padding: 8px 12px; border-radius: 6px; font-size: 12px;
+    opacity: 0; transform: translateY(8px); transition: all .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Right editor sidebar */
+  .sidebar {
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    background: var(--panel); border-left: 1px solid var(--border);
+  }
+  .sidebar-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 12px; border-bottom: 1px solid var(--border);
+  }
+  .sidebar-header h1 { margin: 0; font-size: 14px; color: var(--accent); letter-spacing: .03em; }
+  .comfy-badge {
+    display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; }
+  .dot.on { background: var(--accent2); box-shadow: 0 0 6px var(--accent2); }
+  .dot.busy { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+
+  .sidebar-body { flex: 1; overflow-y: auto; padding: 10px 12px 18px; display: flex; flex-direction: column; gap: 11px; }
+
+  .slot-groups { display: flex; flex-direction: column; gap: 6px; }
+  .slot-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .slot-row .gname { width: 78px; font-size: 11px; color: var(--muted); font-weight: 600; }
+  .slot-btn { padding: 3px 7px; font-size: 11px; }
+
+  .previews { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .preview-card {
+    background: #0d0f14; border: 1px solid var(--border); border-radius: 6px; padding: 5px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .preview-card span { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  .preview-card img {
+    width: 100%; aspect-ratio: 1; object-fit: contain; background: #000;
+    image-rendering: pixelated; border-radius: 3px;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  textarea {
+    width: 100%; min-height: 92px; resize: vertical;
+    background: #101319; color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 7px; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+  }
+  textarea:focus { outline: none; border-color: var(--accent); }
+
+  .gen-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .gen-row input[type=number] {
+    width: 88px; background: #101319; color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 4px 6px; font: 12px ui-monospace, monospace;
+  }
+  .gen-row label.chk { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); cursor: pointer; }
+
+  .dither-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .dither-grid button { font-size: 11px; padding: 5px 4px; }
+
+  .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  .slider-item { display: flex; flex-direction: column; gap: 2px; }
+  .slider-item .shead { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .slider-item input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+
+  .palette-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+  .swatch {
+    height: 22px; border-radius: 4px; border: 2px solid #2b3240; cursor: pointer; position: relative;
+  }
+  .swatch.on { border-color: #ffffff; box-shadow: 0 0 0 1px #000 inset; }
+  .swatch.on::after {
+    content: ""; position: absolute; right: 2px; bottom: 2px; width: 5px; height: 5px;
+    border-radius: 50%; background: #fff; border: 1px solid #000;
+  }
+
+  .sidebar-footer {
+    padding: 9px 12px; border-top: 1px solid var(--border); background: #141820;
+    display: flex; gap: 6px; align-items: center; justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- LEFT: LIVE 3D ISOMETRIC MAP & STRUCTURES VIEWPORT -->
+  <div class="viewport-col">
+    <div class="topbar">
+      <span class="group-label">Map</span>
+      <button id="btn-map-ceres" class="active">Ceres Cut</button>
+      <button id="btn-map-vesta">Vesta Cross</button>
+      <div class="sep"></div>
+      <span class="group-label">View</span>
+      <button id="cam-whole">Whole Map</button>
+      <button id="cam-base" class="active">Base + All Bldgs</button>
+      <button id="cam-river">River &amp; Fog</button>
+      <button id="cam-structs">Structures Close</button>
+      <div class="sep"></div>
+      <span class="group-label">Fog</span>
+      <button id="fog-0">Reveal</button>
+      <button id="fog-1" class="active">Game Fog</button>
+      <button id="fog-2">All Explored</button>
+      <div class="sep"></div>
+      <span class="group-label">Ground Dither</span>
+      <button class="gdith active" data-d="flat">Flat</button>
+      <button class="gdith" data-d="coarse2x2">Coarse 2×2</button>
+      <button class="gdith" data-d="bayer4x4">Bayer 4×4</button>
+      <button class="gdith" data-d="floyd">Floyd</button>
+      <div class="sep"></div>
+      <span class="group-label">Bldg Dither</span>
+      <button class="bdith active" data-d="flat">Flat</button>
+      <button class="bdith" data-d="coarse2x2">Coarse 2×2</button>
+      <button class="bdith" data-d="bayer4x4">Bayer 4×4</button>
+      <button class="bdith" data-d="floyd">Floyd</button>
+      <div class="sep"></div>
+      <button id="btn-res" class="active" title="Toggle 640x360 pixel-exact game resolution vs HD zoom">640×360 Exact</button>
+      <button id="btn-scroll" title="Auto-pan camera to check LCD flicker">Auto-Scroll</button>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="gl" class="exact640"></canvas>
+      <div class="hud-overlay" id="hud-info">Drag to pan • Wheel to zoom • 640×360 Tandy 16-color exact</div>
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+
+  <!-- RIGHT: PROMPT + QUANTIZATION EDITOR -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <h1>GUNGRID TEXTURE STUDIO</h1>
+      <div class="comfy-badge">
+        <span class="dot" id="comfy-dot"></span>
+        <span id="comfy-label">ComfyUI: checking…</span>
+        <button id="btn-comfy-toggle" style="padding:2px 6px;font-size:11px;">Start</button>
+      </div>
+    </div>
+
+    <div class="sidebar-body">
+      <div class="slot-groups" id="slot-groups"></div>
+
+      <div class="previews">
+        <div class="preview-card">
+          <span><b>Raw 2×2 (seam)</b><em id="seam-stat"></em></span>
+          <img id="img-raw" alt="Raw 2x2 preview" />
+        </div>
+        <div class="preview-card">
+          <span><b>Processed 2×2</b><em id="fog-stat"></em></span>
+          <img id="img-proc" alt="Processed 2x2 preview" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label><span>Krea 2 Prompt (<b id="slot-title">—</b>)</span><span id="slot-size-lbl"></span></label>
+        <textarea id="inp-prompt"></textarea>
+      </div>
+
+      <div class="gen-row">
+        <label class="chk">Seed <input id="inp-seed" type="number" /></label>
+        <button id="btn-rand-seed" title="Randomize seed">🎲</button>
+        <label class="chk">Steps <input id="inp-steps" type="number" min="4" max="30" style="width:52px;" /></label>
+        <label class="chk"><input id="inp-tx" type="checkbox" /> Tile X</label>
+        <label class="chk"><input id="inp-ty" type="checkbox" /> Tile Y</label>
+      </div>
+
+      <div class="gen-row">
+        <button id="btn-generate" class="primary" style="flex:1;padding:7px 10px;">✨ Generate with ComfyUI (Krea 2)</button>
+      </div>
+
+      <div class="field">
+        <label><span>Dither Mode (this slot — instant)</span></label>
+        <div class="dither-grid" id="slot-dither-grid">
+          <button data-d="flat">Flat</button>
+          <button data-d="coarse2x2">Coarse 2×2</button>
+          <button data-d="bayer4x4">Bayer 4×4</button>
+          <button data-d="floyd">Floyd</button>
+        </div>
+      </div>
+
+      <div class="sliders">
+        <div class="slider-item">
+          <div class="shead"><span>Dither Strength</span><span id="val-dither_strength"></span></div>
+          <input id="sl-dither_strength" type="range" min="0" max="0.45" step="0.01" />
+        </div>
+        <div class="slider-item">
+          <div class="shead"><span>Median Smooth</span><span id="val-median"></span></div>
+          <input id="sl-median" type="range" min="0" max="9" step="2" />
+        </div>
+        <div class="slider-item">
+          <div class="shead"><span>Value Min</span><span id="val-vmin"></span></div>
+          <input id="sl-vmin" type="range" min="0" max="0.40" step="0.01" />
+        </div>
+        <div class="slider-item">
+          <div class="shead"><span>Value Max</span><span id="val-vmax"></span></div>
+          <input id="sl-vmax" type="range" min="0.25" max="1.00" step="0.01" />
+        </div>
+        <div class="slider-item">
+          <div class="shead"><span>Gamma</span><span id="val-gamma"></span></div>
+          <input id="sl-gamma" type="range" min="0.50" max="2.20" step="0.02" />
+        </div>
+        <div class="slider-item">
+          <div class="shead"><span>Saturation</span><span id="val-sat"></span></div>
+          <input id="sl-sat" type="range" min="0.0" max="2.50" step="0.05" />
+        </div>
+        <div class="slider-item" style="grid-column: span 2;">
+          <div class="shead"><span>Moss / Green Boost (helps olive snap to Tandy Green)</span><span id="val-green_boost"></span></div>
+          <input id="sl-green_boost" type="range" min="0.0" max="5.0" step="0.1" />
+        </div>
+      </div>
+
+      <div class="field" id="palette-section">
+        <label><span>Tandy Palette Subset (click swatches to toggle)</span></label>
+        <div class="palette-grid" id="palette-grid"></div>
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <button id="btn-export" class="export-btn" style="flex:1;padding:7px 10px;">💾 Export All to game/assets/textures/</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// =========================================================================
+// WebGL2 Isometric Renderer (matches terrain.gdshader & unit.gdshader)
+// =========================================================================
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+if (!gl) alert('WebGL2 is required for the live 3D preview.');
+
+const TERRAIN_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aMeta; // x = type/8, y = light
+uniform mat4 uVP;
+out vec3 vWorld;
+out vec2 vMeta;
+void main() {
+  vWorld = aPos;
+  vMeta = aMeta;
+  gl_Position = uVP * vec4(aPos, 1.0);
+}`;
+
+const TERRAIN_FS = `#version 300 es
+precision highp float;
+in vec3 vWorld;
+in vec2 vMeta;
+uniform sampler2D uFog;
+uniform sampler2D uLow;
+uniform sampler2D uHigh;
+uniform sampler2D uRough;
+uniform sampler2D uCliff;
+uniform float uMapSize;
+uniform float uTime;
+uniform int uFogMode; // 0=reveal, 1=game fog, 2=all explored
+out vec4 fragColor;
+
+const vec3 BLACK = vec3(0.0);
+const vec3 BLUE = vec3(0.0, 0.0, 0.6666667);
+const vec3 CYAN = vec3(0.0, 0.6666667, 0.6666667);
+const vec3 DARK = vec3(0.33333334);
+const vec3 GREY = vec3(0.6666667);
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0)), f.x), f.y);
+}
+float bayer2x2(vec2 p) {
+  ivec2 i = ivec2(mod(floor(p), 2.0));
+  int idx = i.y * 2 + i.x;
+  float v = idx == 0 ? 0.0 : (idx == 1 ? 2.0 : (idx == 2 ? 3.0 : 1.0));
+  return (v + 0.5) / 4.0;
+}
+vec3 darken(vec3 c) {
+  if (c.r > 0.85 && c.g > 0.85 && c.b > 0.85) return GREY;
+  if (c.r < 0.2 && c.g > 0.5 && c.b > 0.5) return BLUE;
+  if (max(c.r, max(c.g, c.b)) > 0.5) {
+    if (c.r < 0.2 && c.g < 0.2) return BLACK;
+    return DARK;
+  }
+  return BLACK;
+}
+
+void main() {
+  int type = int(vMeta.x * 8.0 + 0.5);
+  float light = vMeta.y;
+  vec2 uv = vWorld.xz * 0.25;
+  vec3 c = DARK;
+  float water_w = 0.0;
+  if (type == 0) {
+    c = texture(uLow, uv).rgb;
+  } else if (type == 1) {
+    c = texture(uRough, uv).rgb;
+  } else if (type == 2) {
+    float n = noise(vWorld.xz * 0.45) * 0.6 + noise(vWorld.xz * 1.7) * 0.4;
+    water_w = sin(vWorld.x * 1.6 + uTime * 0.7 + n * 5.0) * sin(vWorld.z * 1.3 - uTime * 0.5);
+    float k = smoothstep(0.25, 0.95, water_w) * 0.75;
+    c = k > bayer2x2(vWorld.xz * 12.0) ? CYAN : BLUE;
+  } else if (type == 3) {
+    float tread = fract(vWorld.y * 5.0);
+    c = tread < 0.22 ? BLACK : (tread < 0.36 ? GREY : DARK);
+  } else if (type == 4 && light >= 0.8) {
+    c = texture(uCliff, vWorld.xz * 0.3).rgb;
+  } else if (type == 5) {
+    c = texture(uHigh, uv).rgb;
+  } else {
+    float u = (vWorld.x + vWorld.z) * 0.25;
+    float v = clamp(1.0 - mod(max(vWorld.y, 0.0), 0.901) / 0.9, 0.01, 0.99);
+    c = texture(uCliff, vec2(u, v)).rgb;
+    if (light < 0.45) c = darken(c);
+  }
+
+  float seen = uFogMode == 0 ? 1.0 : (uFogMode == 2 ? 0.45 : texture(uFog, vWorld.xz / uMapSize).r);
+  if (seen < 0.22) {
+    c = BLACK;
+  } else if (seen < 0.72) {
+    if (type == 2) c = water_w < -0.35 ? BLACK : BLUE;
+    else c = darken(c);
+  }
+  fragColor = vec4(c, 1.0);
+}`;
+
+const UNIT_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNorm;
+layout(location=2) in vec4 aCol;
+layout(location=3) in vec2 aUV;
+uniform mat4 uVP;
+out vec3 vNorm;
+out vec4 vCol;
+out vec2 vUV;
+out vec3 vWorld;
+void main() {
+  vNorm = aNorm;
+  vCol = aCol;
+  vUV = aUV;
+  vWorld = aPos;
+  gl_Position = uVP * vec4(aPos, 1.0);
+}`;
+
+const UNIT_FS = `#version 300 es
+precision highp float;
+in vec3 vNorm;
+in vec4 vCol;
+in vec2 vUV;
+in vec3 vWorld;
+uniform sampler2D uBase;
+uniform sampler2D uFactory;
+uniform sampler2D uDepot;
+uniform sampler2D uShop;
+uniform sampler2D uFog;
+uniform float uMapSize;
+uniform int uFogMode;
+out vec4 fragColor;
+
+vec3 shade(vec3 c) {
+  if (c.r > 0.9 && c.g > 0.9 && c.b < 0.5) return vec3(0.6667, 0.3333, 0.0);
+  if (abs(c.r - 0.6667) < 0.1 && abs(c.g - 0.3333) < 0.1 && c.b < 0.1) return vec3(0.3333);
+  if (max(c.r, max(c.g, c.b)) < 0.7 && min(c.r, min(c.g, c.b)) < 0.1) return vec3(0.3333);
+  return max(c - vec3(0.3333), vec3(0.0));
+}
+
+void main() {
+  if (uFogMode == 1) {
+    float seen = texture(uFog, vWorld.xz / uMapSize).r;
+    if (seen < 0.22) discard;
+  }
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  bool even = ((p.x + p.y) & 1) == 0;
+  vec3 n = normalize(vNorm);
+  float l = dot(n, normalize(vec3(-0.35, 0.9, 0.55)));
+  vec3 c = vCol.rgb;
+  vec3 s = shade(c);
+  vec3 o;
+  if (vCol.a < 0.9) {
+    float m = vCol.a < 0.3 ? texture(uBase, vUV).r
+      : (vCol.a < 0.5 ? texture(uFactory, vUV).r
+      : (vCol.a < 0.7 ? texture(uDepot, vUV).r : texture(uShop, vUV).r));
+    vec3 d = shade(s);
+    if (l > 0.5) {
+      o = m < 0.15 ? vec3(0.0) : (m < 0.5 ? s : c);
+    } else if (l > 0.05) {
+      o = m < 0.15 ? vec3(0.0) : (m < 0.5 ? d : (m > 0.85 ? c : s));
+    } else {
+      o = m < 0.2 ? vec3(0.0) : (m < 0.55 ? d : s);
+    }
+  } else {
+    o = l > 0.5 ? c : (l > 0.05 ? (even ? c : s) : s);
+  }
+  fragColor = vec4(o, 1.0);
+}`;
+
+function compileShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function makeProgram(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const progTerrain = makeProgram(TERRAIN_VS, TERRAIN_FS);
+const progUnit = makeProgram(UNIT_VS, UNIT_FS);
+
+// Exact Tandy palette floats
+const PAL = {
+  Black: [0,0,0], Blue: [0,0,2/3], Green: [0,2/3,0], Cyan: [0,2/3,2/3],
+  Red: [2/3,0,0], Magenta: [2/3,0,2/3], Brown: [2/3,1/3,0], Grey: [2/3,2/3,2/3],
+  Dark: [1/3,1/3,1/3], LBlue: [1/3,1/3,1], LGreen: [1/3,1,1/3], LCyan: [1/3,1,1],
+  LRed: [1,1/3,1/3], LMagenta: [1,1/3,1], Yellow: [1,1,1/3], White: [1,1,1],
+};
+const TEAM_COLORS = [PAL.LCyan, PAL.LRed, PAL.Yellow, PAL.LGreen, PAL.LMagenta];
+
+// Matrix helpers (column-major)
+function sub3(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
+function cross3(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function dot3(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function norm3(a){const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];}
+function mul4(a,b){
+  const o=new Float32Array(16);
+  for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+  return o;
+}
+function lookAt(eye, target, up){
+  const z=norm3(sub3(eye,target)), x=norm3(cross3(up,z)), y=cross3(z,x);
+  return new Float32Array([
+    x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+    -dot3(x,eye),-dot3(y,eye),-dot3(z,eye),1
+  ]);
+}
+function ortho(l,r,b,t,n,f){
+  return new Float32Array([
+    2/(r-l),0,0,0, 0,2/(t-b),0,0, 0,0,-2/(f-n),0,
+    -(r+l)/(r-l),-(t+b)/(t-b),-(f+n)/(f-n),1
+  ]);
+}
+
+// =========================================================================
+// Mesh Builders (matches TerrainView.cs & Models.cs)
+// =========================================================================
+function buildTerrainMesh(map) {
+  const n = map.size;
+  const pos = [], meta = [];
+  const cAt = (x,y,k) => map.corner[(y*n+x)*4 + k];
+  function quad(a,b,c,d,type,light){
+    const t = type / 8.0;
+    for (const p of [a,b,c,a,c,d]) { pos.push(p[0],p[1],p[2]); meta.push(t,light); }
+  }
+  function wall(p,q,nx,ny,k0,k1,type,light){
+    let h0 = -0.6, h1 = -0.6;
+    if (nx >= 0 && ny >= 0 && nx < n && ny < n) {
+      h0 = k0 === 0 ? cAt(nx,ny,0) : cAt(nx,ny,3);
+      h1 = k0 === 0 ? cAt(nx,ny,1) : cAt(nx,ny,0);
+    }
+    if (p[1] <= h0 + 0.01 && q[1] <= h1 + 0.01) return;
+    quad(p, q, [q[0], Math.min(h1,q[1]), q[2]], [p[0], Math.min(h0,p[1]), p[2]], type, light);
+  }
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = y*n + x;
+      const t = map.terrain[i];
+      const a = cAt(x,y,0), b = cAt(x,y,1), c = cAt(x,y,2), d = cAt(x,y,3);
+      const type = t === 1 ? 1 : t === 2 ? 2 : t === 3 ? 3 : t === 4 ? 4 : (map.height[i] > 0 ? 5 : 0);
+      const up = t === 4 ? 0.5 + ((x*7 + y*13) % 5) * 0.12 : 0;
+      quad([x,a+up,y], [x+1,b+up,y], [x+1,c+up,y+1], [x,d+up,y+1], type, 1.0);
+      wall([x,d+up,y+1], [x+1,c+up,y+1], x, y+1, 0, 1, t===4?4:6, 0.62);
+      wall([x+1,c+up,y+1], [x+1,b+up,y], x+1, y, 3, 2, t===4?4:6, 0.30);
+    }
+  }
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const bPos = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bPos);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const bMeta = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bMeta);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(meta), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+  return { vao, count: pos.length / 3 };
+}
+
+function buildEntitiesMesh(map) {
+  const pos = [], norm = [], col = [], uv = [];
+  const FACES = [
+    [[0,1,0],[1,0,0],[0,0,-1]], [[1,0,0],[0,0,-1],[0,1,0]], [[-1,0,0],[0,0,1],[0,1,0]],
+    [[0,0,1],[1,0,0],[0,1,0]],  [[0,0,-1],[-1,0,0],[0,1,0]], [[0,-1,0],[1,0,0],[0,0,1]],
+  ];
+  const VERTS = [[-1,-1],[1,1],[1,-1],[-1,-1],[-1,1],[1,1]];
+  function box(ox,oy,oz, x,y,z, w,h,d, c, texSlot=0) {
+    const a = texSlot===1?0.2 : texSlot===2?0.4 : texSlot===3?0.6 : texSlot===4?0.8 : 1.0;
+    const sx=w/2, sy=h/2, sz=d/2, mx=ox+x, my=oy+y, mz=oz+z;
+    const tileScale = 1.6;
+    for (const [fn, fa, fb] of FACES) {
+      const su = Math.abs(fa[0])*w + Math.abs(fa[1])*h + Math.abs(fa[2])*d;
+      const sv = Math.abs(fb[0])*w + Math.abs(fb[1])*h + Math.abs(fb[2])*d;
+      for (const [vi, vj] of VERTS) {
+        pos.push(mx + (fn[0]+fa[0]*vi+fb[0]*vj)*sx, my + (fn[1]+fa[1]*vi+fb[1]*vj)*sy, mz + (fn[2]+fa[2]*vi+fb[2]*vj)*sz);
+        norm.push(fn[0], fn[1], fn[2]);
+        col.push(c[0], c[1], c[2], a);
+        uv.push((vi*0.5+0.5)*su/tileScale, (vj*0.5+0.5)*sv/tileScale);
+      }
+    }
+  }
+  function octagon(ox,oy,oz, x,y,z, r,h, c, texSlot=0) {
+    const a = texSlot===1?0.2 : texSlot===2?0.4 : texSlot===3?0.6 : texSlot===4?0.8 : 1.0;
+    const tileScale = 1.6;
+    const cx = ox + x, cy = oy + y, cz = oz + z;
+    const y0 = cy - h/2, y1 = cy + h/2;
+    const ring = [];
+    for (let k = 0; k < 8; k++) {
+      const ang = (k + 0.5) * Math.PI * 2 / 8;
+      ring.push([cx + Math.cos(ang) * r, cz + Math.sin(ang) * r]);
+    }
+    const edgeLen = 2 * r * Math.sin(Math.PI / 8);
+    const add = (p, n, u, v) => { pos.push(p[0],p[1],p[2]); norm.push(n[0],n[1],n[2]); col.push(c[0],c[1],c[2],a); uv.push(u,v); };
+    for (let k = 0; k < 8; k++) {
+      const [x0, z0] = ring[k], [x1, z1] = ring[(k + 1) % 8];
+      add([cx, y1, cz], [0,1,0], 0.5, 0.5);
+      add([x0, y1, z0], [0,1,0], 0.5 + (x0 - cx)/tileScale, 0.5 + (z0 - cz)/tileScale);
+      add([x1, y1, z1], [0,1,0], 0.5 + (x1 - cx)/tileScale, 0.5 + (z1 - cz)/tileScale);
+      const mid = (k + 1) * Math.PI * 2 / 8;
+      const n = [Math.cos(mid), 0, Math.sin(mid)];
+      const u0 = k * edgeLen / tileScale, u1 = (k + 1) * edgeLen / tileScale, vh = h / tileScale;
+      const t0=[x0,y1,z0], t1=[x1,y1,z1], b1=[x1,y0,z1], b0=[x0,y0,z0];
+      add(t0, n, u0, vh); add(b0, n, u0, 0); add(b1, n, u1, 0);
+      add(t0, n, u0, vh); add(b1, n, u1, 0); add(t1, n, u1, vh);
+    }
+  }
+  for (const e of map.entities) {
+    const t = TEAM_COLORS[e.team % TEAM_COLORS.length];
+    const {x, y, z, kind} = e;
+    if (kind === 'base') {
+      box(x,y,z, 0,0.14,0, 3.9,0.28,3.9, PAL.Grey, 1);
+      box(x,y,z, -0.62,0.66,-0.45, 1.95,0.78,2.05, t, 1);
+      box(x,y,z, -0.80,1.24,-0.78, 1.22,0.42,1.05, PAL.Grey, 1);
+      box(x,y,z, -0.76,1.30,-0.22, 0.86,0.14,0.10, PAL.Yellow, 0);
+      box(x,y,z, -0.35,1.11,0.15, 0.36,0.14,0.50, PAL.Dark, 0);
+      box(x,y,z, -0.95,1.11,0.15, 0.36,0.14,0.50, PAL.Dark, 0);
+      box(x,y,z, -1.22,1.72,-1.12, 0.24,0.64,0.24, PAL.Dark, 0);
+      box(x,y,z, -1.22,2.12,-1.12, 0.12,0.30,0.12, PAL.Grey, 0);
+      box(x,y,z, -1.22,2.26,-1.12, 0.56,0.12,0.10, PAL.Yellow, 0);
+      box(x,y,z, 0.18,0.48,0.20, 0.76,0.46,0.58, PAL.Dark, 1);
+      octagon(x,y,z, 0.86,0.62,0.62, 0.86,0.72, t, 1);
+      octagon(x,y,z, 0.86,1.06,0.62, 0.62,0.18, PAL.Grey, 1);
+      octagon(x,y,z, 0.86,1.20,0.62, 0.40,0.12, PAL.Dark, 0);
+      octagon(x,y,z, 0.86,1.30,0.62, 0.22,0.10, PAL.White, 0);
+      box(x,y,z, -0.78,0.44,1.12, 1.38,0.36,0.88, PAL.Dark, 1);
+      box(x,y,z, -1.52,0.48,1.12, 0.28,0.46,0.96, PAL.Grey, 1);
+      box(x,y,z, -0.04,0.48,1.12, 0.28,0.46,0.96, PAL.Grey, 1);
+      box(x,y,z, -0.78,0.66,1.36, 0.82,0.08,0.14, PAL.Yellow, 0);
+      box(x,y,z, 0.45,0.48,-0.96, 0.50,0.46,0.54, PAL.Dark, 1);
+      box(x,y,z, 1.06,0.58,-0.96, 1.12,0.62,1.12, PAL.Grey, 1);
+      box(x,y,z, 1.06,0.96,-0.96, 0.78,0.18,0.78, t, 1);
+      box(x,y,z, 0.86,1.22,-1.24, 0.16,0.40,0.16, PAL.Dark, 0);
+      box(x,y,z, 1.24,1.22,-1.24, 0.16,0.40,0.16, PAL.Dark, 0);
+      box(x,y,z, 0.86,1.44,-1.24, 0.20,0.06,0.20, PAL.Grey, 0);
+      box(x,y,z, 1.24,1.44,-1.24, 0.20,0.06,0.20, PAL.Grey, 0);
+    } else if (kind.startsWith('factory')) {
+      const tier = parseInt(kind.slice(7), 10) || 1;
+      box(x,y,z, 0,0.15,0, 2.9,0.3,2.9, PAL.Grey, 2);
+      box(x,y,z, -0.3,0.7,-0.2, 2.0,0.9,2.2, t, 2);
+      box(x,y,z, 1.05,0.45,0.2, 0.6,0.4,1.8, PAL.Dark, 2);
+      for (let i=0; i<tier; i++) {
+        box(x,y,z, -0.95+i*0.65,1.4,-0.8, 0.3,0.7,0.3, PAL.Grey, 0);
+        box(x,y,z, -0.95+i*0.65,1.2,0.4, 0.45,0.14,0.9, PAL.Yellow, 0);
+      }
+    } else if (kind === 'depot') {
+      box(x,y,z, 0,0.12,0, 1.9,0.24,1.9, PAL.Grey, 3);
+      for (const [cx,cz] of [[-0.45,-0.45],[0.45,-0.45],[-0.45,0.45],[0.45,0.45]]) {
+        box(x,y,z, cx,0.45,cz, 0.7,0.5,0.7, t, 3);
+        box(x,y,z, cx,0.74,cz, 0.4,0.1,0.4, PAL.White, 0);
+      }
+    } else if (kind === 'shop') {
+      box(x,y,z, 0,0.12,0, 1.9,0.24,1.9, PAL.Grey, 4);
+      box(x,y,z, 0,0.6,0.1, 1.4,0.8,1.2, t, 4);
+      box(x,y,z, 0,1.15,0.1, 1.7,0.16,1.6, PAL.Yellow, 0);
+      box(x,y,z, 0,1.6,0.1, 0.3,0.7,0.3, PAL.LGreen, 0);
+    } else if (kind === 'hero') {
+      for (const sx of [-1,1]) { box(x,y,z, sx*0.13,0.3,0, 0.12,0.6,0.16, PAL.White); box(x,y,z, sx*0.13,0.05,-0.06, 0.15,0.1,0.28, t); }
+      box(x,y,z, 0,0.75,0, 0.44,0.26,0.44, t);
+      box(x,y,z, 0,0.98,0.02, 0.18,0.2,0.18, PAL.White);
+      box(x,y,z, 0,0.99,-0.08, 0.14,0.06,0.05, PAL.Yellow);
+    } else if (kind === 'worker') {
+      box(x,y,z, 0,0.16,0, 0.26,0.2,0.34, t);
+      box(x,y,z, 0,0.32,-0.05, 0.16,0.12,0.16, PAL.White);
+      box(x,y,z, -0.14,0.14,-0.2, 0.05,0.06,0.2, PAL.Yellow);
+      box(x,y,z, 0.14,0.14,-0.2, 0.05,0.06,0.2, PAL.Yellow);
+    } else if (kind === 'unit') {
+      for (const sx of [-1,1]) box(x,y,z, sx*0.36,0.13,0, 0.14,0.24,0.75, t);
+      box(x,y,z, 0,0.39,0, 0.62,0.26,0.62, t);
+      box(x,y,z, 0,0.44,-0.28, 0.26,0.22,0.26, PAL.White);
+      box(x,y,z, 0,0.46,-0.52, 0.10,0.10,0.34, PAL.Yellow);
+    } else if (kind === 'carbon') {
+      box(x,y,z, 0,0.25,0, 0.8,0.5,0.7, PAL.Dark);
+      box(x,y,z, 0.3,0.2,0.3, 0.5,0.4,0.4, PAL.Grey);
+      box(x,y,z, -0.3,0.4,-0.1, 0.35,0.6,0.35, PAL.Grey);
+      box(x,y,z, 0.05,0.55,0, 0.2,0.2,0.2, PAL.White);
+    } else if (kind === 'silicon') {
+      box(x,y,z, 0,0.45,0, 0.25,0.9,0.25, PAL.LBlue);
+      box(x,y,z, 0.3,0.3,0.15, 0.2,0.6,0.2, PAL.LBlue);
+      box(x,y,z, -0.3,0.25,0.2, 0.2,0.5,0.2, PAL.LBlue);
+      box(x,y,z, 0,0.93,0, 0.12,0.12,0.12, PAL.White);
+    } else if (kind.startsWith('chest')) {
+      const trim = kind==='chest3'?PAL.Yellow : kind==='chest2'?PAL.LGreen : PAL.Grey;
+      box(x,y,z, 0,0.2,0, 0.8,0.4,0.55, PAL.Brown);
+      box(x,y,z, 0,0.45,0, 0.85,0.14,0.6, trim);
+      box(x,y,z, 0,0.35,0.3, 0.16,0.2,0.06, PAL.White);
+    }
+  }
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const attach = (loc, arr, size) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  };
+  attach(0, pos, 3); attach(1, norm, 3); attach(2, col, 4); attach(3, uv, 2);
+  return { vao, count: pos.length / 3 };
+}
+
+function buildFogTexture(map) {
+  const n = map.size;
+  const data = new Uint8Array(n * n);
+  // Realistic game fog: Player 0 base plateau + mid-map corridor visible, wider band explored (crossing river!), rest shroud
+  const base = map.entities.find(e => e.kind === 'base' && e.team === 0) || { x: 10, z: n - 12 };
+  const mid = { x: n / 2, z: n / 2 };
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const dBase = Math.hypot(x - base.x, y - base.z);
+      const dMid = Math.hypot(x - mid.x, y - mid.z);
+      const dFord = Math.hypot(x - (n * 0.34), y - (n * 0.56));
+      let v = 0;
+      if (dBase < 16 || dMid < 12) v = 255;
+      else if (dBase < 29 || dMid < 26 || dFord < 20) v = 115;
+      data[y * n + x] = v;
+    }
+  }
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, n, n, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+// Texture cache
+const glTextures = {};
+function loadGLTexture(slotId) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let tex = glTextures[slotId];
+      if (!tex) { tex = gl.createTexture(); glTextures[slotId] = tex; }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = `/api/tex/${slotId}?t=${Date.now()}_${Math.random()}`;
+  });
+}
+
+// =========================================================================
+// App State + Camera + Render Loop
+// =========================================================================
+const state = {
+  mapName: 'ceres',
+  maps: {},
+  meshes: {},
+  fogTex: {},
+  slots: [],
+  slotById: {},
+  stats: {},
+  tandy: {},
+  selectedId: 'ceres_low',
+  fogMode: 1,
+  exact640: true,
+  autoScroll: false,
+  camFocus: [14, 58],
+  camViewH: 15,
+};
+
+const RIGHT = norm3([1, 0, -1]);
+const UP_GND = norm3([-1, 0, -1]);
+const BACK_DIR = [
+  (1/Math.SQRT2)*Math.cos(Math.PI/6),
+  0.5,
+  (1/Math.SQRT2)*Math.cos(Math.PI/6),
+];
+
+async function ensureMap(name) {
+  if (state.maps[name]) return;
+  const res = await fetch(`/api/map/${name}`);
+  const data = await res.json();
+  state.maps[name] = data;
+  state.meshes[name] = {
+    terrain: buildTerrainMesh(data),
+    entities: buildEntitiesMesh(data),
+  };
+  state.fogTex[name] = buildFogTexture(data);
+}
+
+function setCameraPreset(preset) {
+  const n = state.mapName === 'vesta' ? 112 : 72;
+  document.querySelectorAll('#cam-whole,#cam-base,#cam-river,#cam-structs').forEach(b => b.classList.remove('active'));
+  if (preset === 'whole') {
+    state.camFocus = [n / 2, n / 2];
+    state.camViewH = n * 0.78;
+    document.getElementById('cam-whole').classList.add('active');
+  } else if (preset === 'base') {
+    state.camFocus = state.mapName === 'vesta' ? [14, 96] : [14, 56];
+    state.camViewH = 16;
+    document.getElementById('cam-base').classList.add('active');
+  } else if (preset === 'river') {
+    state.camFocus = state.mapName === 'vesta' ? [45, 58] : [33, 39];
+    state.camViewH = 18;
+    document.getElementById('cam-river').classList.add('active');
+  } else if (preset === 'structs') {
+    state.camFocus = state.mapName === 'vesta' ? [14, 96] : [13.5, 57.5];
+    state.camViewH = 9.5;
+    document.getElementById('cam-structs').classList.add('active');
+  }
+}
+
+let dragStart = null;
+canvas.addEventListener('mousedown', e => {
+  dragStart = { x: e.clientX, y: e.clientY, fx: state.camFocus[0], fz: state.camFocus[1] };
+  canvas.classList.add('dragging');
+});
+window.addEventListener('mousemove', e => {
+  if (!dragStart) return;
+  const rect = canvas.getBoundingClientRect();
+  const ppu = rect.height / state.camViewH;
+  const dx = (e.clientX - dragStart.x) / ppu;
+  const dy = (e.clientY - dragStart.y) / (0.5 * ppu);
+  const n = state.mapName === 'vesta' ? 112 : 72;
+  state.camFocus[0] = Math.max(0, Math.min(n, dragStart.fx - RIGHT[0]*dx + UP_GND[0]*dy));
+  state.camFocus[1] = Math.max(0, Math.min(n, dragStart.fz - RIGHT[2]*dx + UP_GND[2]*dy));
+});
+window.addEventListener('mouseup', () => { dragStart = null; canvas.classList.remove('dragging'); });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const f = e.deltaY > 0 ? 1.12 : 0.89;
+  const n = state.mapName === 'vesta' ? 112 : 72;
+  state.camViewH = Math.max(5, Math.min(n * 0.95, state.camViewH * f));
+}, { passive: false });
+
+function render(nowMs) {
+  requestAnimationFrame(render);
+  const map = state.maps[state.mapName];
+  if (!map) return;
+
+  if (state.autoScroll) {
+    const t = nowMs * 0.00045;
+    const n = map.size;
+    state.camFocus[0] = n * 0.5 + Math.cos(t) * (n * 0.25);
+    state.camFocus[1] = n * 0.5 + Math.sin(t * 0.8) * (n * 0.25);
+  }
+
+  const wrap = canvas.parentElement;
+  const targetW = state.exact640 ? 640 : Math.max(320, Math.floor(wrap.clientWidth));
+  const targetH = state.exact640 ? 360 : Math.max(180, Math.floor(wrap.clientHeight));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW; canvas.height = targetH;
+  }
+  gl.viewport(0, 0, targetW, targetH);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  gl.frontFace(gl.CW); // Matches Godot's clockwise front-face winding for TerrainView & Models
+
+  const aspect = targetW / targetH;
+  const vh = state.camViewH;
+  const vw = vh * aspect;
+  const ppu = targetH / vh;
+  const f = [state.camFocus[0], 0, state.camFocus[1]];
+  const sx = Math.round(dot3(f, RIGHT) * ppu);
+  const sy = Math.round(dot3(f, UP_GND) * 0.5 * ppu);
+  const gx = RIGHT[0]*(sx/ppu) + UP_GND[0]*(sy/0.5/ppu);
+  const gz = RIGHT[2]*(sx/ppu) + UP_GND[2]*(sy/0.5/ppu);
+  const target = [gx, 0, gz];
+  const eye = [gx + BACK_DIR[0]*120, BACK_DIR[1]*120, gz + BACK_DIR[2]*120];
+  const vp = mul4(ortho(-vw/2, vw/2, -vh/2, vh/2, 1, 300), lookAt(eye, target, [0, 1, 0]));
+
+  const prefix = state.mapName;
+  const bind = (unit, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex || null); };
+
+  // Terrain pass
+  gl.useProgram(progTerrain);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progTerrain, 'uVP'), false, vp);
+  gl.uniform1f(gl.getUniformLocation(progTerrain, 'uMapSize'), map.size);
+  gl.uniform1f(gl.getUniformLocation(progTerrain, 'uTime'), nowMs * 0.001);
+  gl.uniform1i(gl.getUniformLocation(progTerrain, 'uFogMode'), state.fogMode);
+  bind(0, state.fogTex[prefix]); gl.uniform1i(gl.getUniformLocation(progTerrain, 'uFog'), 0);
+  bind(1, glTextures[`${prefix}_low`]); gl.uniform1i(gl.getUniformLocation(progTerrain, 'uLow'), 1);
+  bind(2, glTextures[`${prefix}_high`]); gl.uniform1i(gl.getUniformLocation(progTerrain, 'uHigh'), 2);
+  bind(3, glTextures[`${prefix}_rough`]); gl.uniform1i(gl.getUniformLocation(progTerrain, 'uRough'), 3);
+  bind(4, glTextures[`${prefix}_cliff`]); gl.uniform1i(gl.getUniformLocation(progTerrain, 'uCliff'), 4);
+  gl.bindVertexArray(state.meshes[prefix].terrain.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, state.meshes[prefix].terrain.count);
+
+  // Entities pass
+  gl.useProgram(progUnit);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progUnit, 'uVP'), false, vp);
+  gl.uniform1f(gl.getUniformLocation(progUnit, 'uMapSize'), map.size);
+  gl.uniform1i(gl.getUniformLocation(progUnit, 'uFogMode'), state.fogMode);
+  bind(0, state.fogTex[prefix]); gl.uniform1i(gl.getUniformLocation(progUnit, 'uFog'), 0);
+  bind(1, glTextures['struct_base']); gl.uniform1i(gl.getUniformLocation(progUnit, 'uBase'), 1);
+  bind(2, glTextures['struct_factory']); gl.uniform1i(gl.getUniformLocation(progUnit, 'uFactory'), 2);
+  bind(3, glTextures['struct_depot']); gl.uniform1i(gl.getUniformLocation(progUnit, 'uDepot'), 3);
+  bind(4, glTextures['struct_shop']); gl.uniform1i(gl.getUniformLocation(progUnit, 'uShop'), 4);
+  gl.bindVertexArray(state.meshes[prefix].entities.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, state.meshes[prefix].entities.count);
+
+  document.getElementById('hud-info').textContent =
+    `${prefix === 'vesta' ? 'Vesta Cross (112×112)' : 'Ceres Cut (72×72)'} • ${targetW}×${targetH} • Focus (${state.camFocus[0].toFixed(1)}, ${state.camFocus[1].toFixed(1)}) • Zoom ${vh.toFixed(1)}`;
+}
+
+// =========================================================================
+// Sidebar UI & API Wiring
+// =========================================================================
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function updateComfyUI(info) {
+  const dot = document.getElementById('comfy-dot');
+  const lbl = document.getElementById('comfy-label');
+  const btn = document.getElementById('btn-comfy-toggle');
+  dot.className = 'dot' + (info.busy ? ' busy' : info.running ? ' on' : '');
+  lbl.textContent = info.busy ? `Generating ${info.busy}…` : (info.running ? `ComfyUI Ready (${info.port})` : 'ComfyUI Stopped');
+  btn.textContent = info.running ? 'Stop' : 'Start';
+}
+
+function buildSlotButtons() {
+  const root = document.getElementById('slot-groups');
+  root.innerHTML = '';
+  const groups = ['Ceres Cut', 'Vesta Cross', 'Structures'];
+  for (const g of groups) {
+    const row = document.createElement('div');
+    row.className = 'slot-row';
+    row.innerHTML = `<span class="gname">${g}</span>`;
+    for (const s of state.slots.filter(x => x.group === g)) {
+      const b = document.createElement('button');
+      b.className = 'slot-btn' + (s.id === state.selectedId ? ' active' : '');
+      b.textContent = s.label;
+      b.onclick = () => selectSlot(s.id);
+      row.appendChild(b);
+    }
+    root.appendChild(row);
+  }
+}
+
+function refreshSlotPreviews(sid) {
+  const ts = `${Date.now()}_${Math.random()}`;
+  document.getElementById('img-raw').src = `/api/raw2x2/${sid}?t=${ts}`;
+  document.getElementById('img-proc').src = `/api/preview2x2/${sid}?t=${ts}`;
+  const st = state.stats[sid] || {};
+  document.getElementById('seam-stat').textContent = st.seam_x != null ? `seam ${st.seam_x}/${st.seam_y}` : '';
+  document.getElementById('fog-stat').textContent = st.fog_visible_pct != null ? `fog ${st.fog_visible_pct}%` : '4-lvl mask';
+}
+
+function selectSlot(sid) {
+  state.selectedId = sid;
+  const s = state.slotById[sid];
+  // Auto-switch map when picking a map-specific terrain slot
+  if (sid.startsWith('ceres_') && state.mapName !== 'ceres') switchMap('ceres');
+  if (sid.startsWith('vesta_') && state.mapName !== 'vesta') switchMap('vesta');
+  if (sid.startsWith('struct_')) setCameraPreset('structs');
+
+  buildSlotButtons();
+  document.getElementById('slot-title').textContent = `${s.group} / ${s.label}`;
+  document.getElementById('slot-size-lbl').textContent = `${s.size}×${s.size} (${s.kind})`;
+  document.getElementById('inp-prompt').value = s.prompt;
+  document.getElementById('inp-seed').value = s.seed;
+  document.getElementById('inp-steps').value = s.steps;
+  document.getElementById('inp-tx').checked = !!s.tile_x;
+  document.getElementById('inp-ty').checked = !!s.tile_y;
+
+  document.querySelectorAll('#slot-dither-grid button').forEach(b => b.classList.toggle('active', b.dataset.d === s.dither));
+  for (const k of ['dither_strength','median','vmin','vmax','gamma','sat','green_boost']) {
+    document.getElementById(`sl-${k}`).value = s[k];
+    document.getElementById(`val-${k}`).textContent = Number(s[k]).toFixed(k === 'median' ? 0 : 2);
+  }
+
+  const psec = document.getElementById('palette-section');
+  psec.style.display = s.kind === 'ground' ? '' : 'none';
+  if (s.kind === 'ground') buildPaletteSwatches(s);
+  refreshSlotPreviews(sid);
+}
+
+function buildPaletteSwatches(slot) {
+  const grid = document.getElementById('palette-grid');
+  grid.innerHTML = '';
+  for (const [name, rgb] of Object.entries(state.tandy)) {
+    const sw = document.createElement('div');
+    sw.className = 'swatch' + (slot.palette.includes(name) ? ' on' : '');
+    sw.style.background = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+    sw.title = name;
+    sw.onclick = () => {
+      const idx = slot.palette.indexOf(name);
+      if (idx >= 0) {
+        if (slot.palette.length <= 2) return;
+        slot.palette.splice(idx, 1);
+      } else {
+        slot.palette.push(name);
+      }
+      sw.classList.toggle('on');
+      scheduleReprocess();
+    };
+    grid.appendChild(sw);
+  }
+}
+
+function gatherSlotPayload() {
+  const s = state.slotById[state.selectedId];
+  s.prompt = document.getElementById('inp-prompt').value;
+  s.seed = parseInt(document.getElementById('inp-seed').value, 10) || 1;
+  s.steps = parseInt(document.getElementById('inp-steps').value, 10) || 10;
+  s.tile_x = document.getElementById('inp-tx').checked;
+  s.tile_y = document.getElementById('inp-ty').checked;
+  for (const k of ['dither_strength','median','vmin','vmax','gamma','sat','green_boost']) {
+    s[k] = parseFloat(document.getElementById(`sl-${k}`).value);
+  }
+  return s;
+}
+
+let reprocTimer = null;
+function scheduleReprocess() {
+  clearTimeout(reprocTimer);
+  reprocTimer = setTimeout(async () => {
+    const payload = gatherSlotPayload();
+    const res = await fetch('/api/reprocess', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      state.stats[payload.id] = data.stats;
+      await loadGLTexture(payload.id);
+      refreshSlotPreviews(payload.id);
+    }
+  }, 60);
+}
+
+async function switchMap(name) {
+  state.mapName = name;
+  document.getElementById('btn-map-ceres').classList.toggle('active', name === 'ceres');
+  document.getElementById('btn-map-vesta').classList.toggle('active', name === 'vesta');
+  await ensureMap(name);
+  setCameraPreset('base');
+}
+
+// Event bindings
+document.getElementById('btn-map-ceres').onclick = () => switchMap('ceres');
+document.getElementById('btn-map-vesta').onclick = () => switchMap('vesta');
+document.getElementById('cam-whole').onclick = () => setCameraPreset('whole');
+document.getElementById('cam-base').onclick = () => setCameraPreset('base');
+document.getElementById('cam-river').onclick = () => setCameraPreset('river');
+document.getElementById('cam-structs').onclick = () => setCameraPreset('structs');
+
+for (const m of [0, 1, 2]) {
+  document.getElementById(`fog-${m}`).onclick = () => {
+    state.fogMode = m;
+    for (const k of [0,1,2]) document.getElementById(`fog-${k}`).classList.toggle('active', k === m);
+  };
+}
+document.getElementById('btn-res').onclick = (e) => {
+  state.exact640 = !state.exact640;
+  canvas.classList.toggle('exact640', state.exact640);
+  e.target.classList.toggle('active', state.exact640);
+  e.target.textContent = state.exact640 ? '640×360 Exact' : 'HD Viewport';
+};
+document.getElementById('btn-scroll').onclick = (e) => {
+  state.autoScroll = !state.autoScroll;
+  e.target.classList.toggle('active', state.autoScroll);
+};
+
+document.querySelectorAll('.gdith').forEach(b => {
+  b.onclick = async () => {
+    const mode = b.dataset.d;
+    document.querySelectorAll('.gdith').forEach(x => x.classList.toggle('active', x === b));
+    const res = await fetch('/api/global_dither', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ dither: mode, kind: 'ground' }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      for (const s of state.slots) if (s.kind === 'ground') s.dither = mode;
+      Object.assign(state.stats, data.stats);
+      await Promise.all(state.slots.filter(s => s.kind === 'ground').map(s => loadGLTexture(s.id)));
+      selectSlot(state.selectedId);
+      toast(`All ground tiles switched to ${mode}`);
+    }
+  };
+});
+
+document.querySelectorAll('.bdith').forEach(b => {
+  b.onclick = async () => {
+    const mode = b.dataset.d;
+    document.querySelectorAll('.bdith').forEach(x => x.classList.toggle('active', x === b));
+    const res = await fetch('/api/global_dither', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ dither: mode, kind: 'structure' }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      for (const s of state.slots) if (s.kind === 'structure') s.dither = mode;
+      Object.assign(state.stats, data.stats);
+      await Promise.all(state.slots.filter(s => s.kind === 'structure').map(s => loadGLTexture(s.id)));
+      selectSlot(state.selectedId);
+      toast(`All building textures switched to ${mode}`);
+    }
+  };
+});
+
+document.querySelectorAll('#slot-dither-grid button').forEach(b => {
+  b.onclick = () => {
+    const s = state.slotById[state.selectedId];
+    s.dither = b.dataset.d;
+    document.querySelectorAll('#slot-dither-grid button').forEach(x => x.classList.toggle('active', x === b));
+    scheduleReprocess();
+  };
+});
+
+for (const k of ['dither_strength','median','vmin','vmax','gamma','sat','green_boost']) {
+  document.getElementById(`sl-${k}`).addEventListener('input', (e) => {
+    document.getElementById(`val-${k}`).textContent = Number(e.target.value).toFixed(k === 'median' ? 0 : 2);
+    scheduleReprocess();
+  });
+}
+document.getElementById('inp-tx').onchange = scheduleReprocess;
+document.getElementById('inp-ty').onchange = scheduleReprocess;
+
+document.getElementById('btn-rand-seed').onclick = () => {
+  document.getElementById('inp-seed').value = Math.floor(Math.random() * 900000000) + 1000;
+};
+
+document.getElementById('btn-generate').onclick = async () => {
+  const btn = document.getElementById('btn-generate');
+  const payload = gatherSlotPayload();
+  btn.disabled = true;
+  btn.textContent = `⏳ Generating ${payload.label} on RTX 5090…`;
+  try {
+    const res = await fetch('/api/generate', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Generation failed');
+    state.stats[payload.id] = data.stats;
+    if (data.comfy) updateComfyUI(data.comfy);
+    await loadGLTexture(payload.id);
+    refreshSlotPreviews(payload.id);
+    toast(`Generated ${payload.label} in ${data.stats.elapsed_s ?? '?'}s!`);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '✨ Generate with ComfyUI (Krea 2)';
+  }
+};
+
+document.getElementById('btn-comfy-toggle').onclick = async () => {
+  const btn = document.getElementById('btn-comfy-toggle');
+  const stop = btn.textContent === 'Stop';
+  btn.disabled = true;
+  try {
+    const res = await fetch(stop ? '/api/comfy/stop' : '/api/comfy/start', { method: 'POST', body: '{}' });
+    const data = await res.json();
+    if (data.comfy) updateComfyUI(data.comfy);
+    toast(stop ? 'ComfyUI stopped' : 'ComfyUI ready on RTX 5090');
+  } catch (e) {
+    toast(`ComfyUI error: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById('btn-export').onclick = async () => {
+  const res = await fetch('/api/export', { method: 'POST', body: '{}' });
+  const data = await res.json();
+  if (data.ok) toast(`Exported ${data.exported.length} PNGs to game/assets/textures/`);
+  else toast(`Export error: ${data.error}`);
+};
+
+// Boot
+async function boot() {
+  const res = await fetch('/api/state');
+  const data = await res.json();
+  state.slots = data.slots;
+  state.stats = data.stats || {};
+  state.tandy = data.tandy;
+  for (const s of state.slots) state.slotById[s.id] = s;
+  // Sync global topbar dither buttons with saved state
+  const gModes = new Set(state.slots.filter(s => s.kind === 'ground').map(s => s.dither));
+  document.querySelectorAll('.gdith').forEach(b => b.classList.toggle('active', gModes.size === 1 && gModes.has(b.dataset.d)));
+  const bModes = new Set(state.slots.filter(s => s.kind === 'structure').map(s => s.dither));
+  document.querySelectorAll('.bdith').forEach(b => b.classList.toggle('active', bModes.size === 1 && bModes.has(b.dataset.d)));
+  updateComfyUI(data.comfy);
+
+  await ensureMap('ceres');
+  await Promise.all(state.slots.map(s => loadGLTexture(s.id)));
+  selectSlot('ceres_low');
+  setCameraPreset('base');
+  requestAnimationFrame(render);
+
+  // Poll ComfyUI status every 6s
+  setInterval(async () => {
+    try {
+      const r = await fetch('/api/state');
+      const d = await r.json();
+      updateComfyUI(d.comfy);
+    } catch {}
+  }, 6000);
+}
+boot();
+</script>
+</body>
+</html>

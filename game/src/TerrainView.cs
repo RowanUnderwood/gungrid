@@ -16,7 +16,7 @@ public sealed partial class TerrainView : MeshInstance3D
     ImageTexture _fogTex = null!;
     public ShaderMaterial Material { get; private set; } = null!;
 
-    public void Build(Map map)
+    public void Build(Map map, string biome = "ceres")
     {
         _map = map;
         int n = map.Size;
@@ -37,6 +37,10 @@ public sealed partial class TerrainView : MeshInstance3D
         Material = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/terrain.gdshader") };
         Material.SetShaderParameter("fog", _fogTex);
         Material.SetShaderParameter("map_size", (float)n);
+        Material.SetShaderParameter("tex_low", Textures.Get($"{biome}_low.png"));
+        Material.SetShaderParameter("tex_high", Textures.Get($"{biome}_high.png"));
+        Material.SetShaderParameter("tex_rough", Textures.Get($"{biome}_rough.png"));
+        Material.SetShaderParameter("tex_cliff", Textures.Get($"{biome}_cliff.png"));
         MaterialOverride = Material;
     }
 
