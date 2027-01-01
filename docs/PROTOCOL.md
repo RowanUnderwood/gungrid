@@ -20,6 +20,7 @@ Fields: `type`, `units` (ids), `target` (id), `x`, `y`, `arg`, `text`, `grid`, `
 - `build`: `units` workers (the least busy one takes it), `text` is `depot`, `factory1` or `turret` (with `arg` = design id), `queue` to add it to the list
 - `upgrade`: `units` factories, to the next tier; `cancelQueue` with `arg` -1 stops it and refunds
 - `lock`: `units` with a Siege Anchor, `arg` 1 to lock and 0 to free
+- Repair Beam and Time Bubble need no command. Own units that have them show what is left as `heal` (health) and `bubble` (seconds); designs show the full charge under the same names.
 - `return`: `units` fall back to the nearest base or depot; those carrying modules take them to the main base
 - `sneak`: `units` move to `x`, `y` together without firing and wait there for the next order
 - `group`: `units` form control group `arg` (1 to 10); `target` 1 adds to it instead of replacing it. Idle members near each other help each other

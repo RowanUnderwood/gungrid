@@ -45,12 +45,18 @@ public sealed partial class World
         if (e.Kind == Kind.Worker && Fear(e)) { Drive(e, e.FleeTo, 0.5f); return; }
         Vector2? goal = null;
         float stop = 0.25f;
+        bool trailing = false; // near another unit, not at the place the order names
         var o = e.Order;
         var target = Find(e.TargetId);
         switch (o.Type)
         {
             case OrderType.Idle:
                 if (e.Kind == Kind.Worker) { goal = AutoGather(e); stop = 0.6f; break; }
+                if (e.Aide)
+                {
+                    goal = Aid(e, e.Home, PostDistance, ref stop) ?? (Vector2.Distance(e.Home, e.Pos) > 1.5f && e.PatientId == 0 ? e.Home : null);
+                    break;
+                }
                 if (!IsRogue(e))
                 {
                     bool roused = target != null && e.TargetId == e.RousedBy;
@@ -75,6 +81,10 @@ public sealed partial class World
             case OrderType.Sneak:
                 if (!o.Arrived) goal = o.Pos;
                 else if (e.Queue.Count > 0) Finish(e);
+                break;
+
+            case OrderType.AttackMove when e.Aide:
+                goal = Trail(e, ref stop, ref trailing);
                 break;
 
             case OrderType.AttackMove:
@@ -115,7 +125,7 @@ public sealed partial class World
 
         bool arrived = Drive(e, goal, stop);
         if (arrived && o == e.Order && o.Type == OrderType.Sneak) { if (e.Queue.Count > 0) Finish(e); else o.Arrived = true; }
-        if (arrived && o == e.Order && (o.Type == OrderType.Move || (o.Type == OrderType.AttackMove && target == null))) Finish(e);
+        if (arrived && !trailing && o == e.Order && (o.Type == OrderType.Move || (o.Type == OrderType.AttackMove && target == null))) Finish(e);
     }
 
     Vector2? Chase(Entity e, Entity target, out float stop)
@@ -132,7 +142,7 @@ public sealed partial class World
     bool Drive(Entity e, Vector2? goal, float stop)
     {
         if (e.LockProgress > 0) { e.Vel = Vector2.Zero; return false; }
-        float slow = SlowFactor(e, Seconds), top = e.Order.Pace > 0 ? Math.Min(e.Speed, e.Order.Pace) : e.Speed;
+        float slow = SlowFactor(e), top = e.Order.Pace > 0 ? Math.Min(e.Speed, e.Order.Pace) : e.Speed;
         var desired = Vector2.Zero;
         bool arrived = false;
         if (goal is { } g)
@@ -402,7 +412,7 @@ public sealed partial class World
         string? problem = o.Build == "turret" && design == null ? "That design no longer exists" : BuildProblem(e.Team, o.Build, o.Pos, e.Id);
         if (problem != null) { Say(e.Team, problem); Finish(e); return null; }
         // Short of money or cap: wait at the site, so a queue of buildings survives a tight moment.
-        string? wait = t.Carbon < c || t.Silicon < s ? "Builder is waiting for resources" : design != null && t.CapUsed + design.Stats.Cap > t.CapMax ? "Module cap reached: build depots" : null;
+        string? wait = t.Carbon < c || t.Silicon < s ? "Builder is waiting for resources" : design != null && t.CapUsed + design.Stats.Cap > t.CapMax ? CapProblem(t) : null;
         if (wait != null) { if (Tick % 300 == e.Id % 300) Say(e.Team, wait); return null; }
         t.Carbon -= c; t.Silicon -= s;
         Entity b;

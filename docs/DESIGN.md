@@ -25,6 +25,11 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **AI and cloaks:** once cloaked units have fired in its sight, it buys the first Detector on offer and prefers designs with one. A wave made only of cloaked units sneaks.
 - **Difficulty:** a factor on all damage the player deals: Normal 1, Easy 1.25, Very Easy 1.5. The AI is the same on every level. The designer shows figures without it.
 - **Plans after a match:** every saved version of a design keeps its own results, since the AI replaces its designs many times in a match.
+- **Abilities work by themselves.** New ones get no button unless there is a reason: the depth of the game is in the designer. SNEAK, HOLD and the Siege Anchor are orders and stay manual.
+- **Repair Beam (Medic):** heals one unit, hero or worker of the own side within 4 tiles, from below 70% health up to 95%, at 60 per second. Never itself, never buildings, no shields. The guns of its unit are silent meanwhile. 400 health, then it is empty; 80 seconds to recharge, only while not in use, and it starts again at a quarter. More of them on one unit add up. Medics share out their patients.
+- **Time Bubble:** radius 3 around its unit, 5 seconds, 60 to recharge, same quarter rule. Starts when an enemy shot or an armed enemy is inside. Enemies inside move, turn and fire at half speed; their shots fly at half speed and do 40% less damage if they hit there, since a shot that is only slow still does all its damage. Bubbles and Cryo Lances do not add up, and overlapping bubbles all drain, so one per group is best. A second module adds 5 seconds and half a tile.
+- **Charge:** units from a factory come full. Copies and newly fitted hero gear come empty. Neither ability works while sneaking, and using one shows a cloaked unit.
+- **Support units without guns** follow an attack behind the nearest armed unit, go to hurt units near by, and stop before enemies when alone. Idle ones help within 5 tiles of their post. Enemies pick them as targets like armed units. The AI builds one for every five fighters once it has the modules.
 - **Self-Replicator:** copies use cap, cost resources and cannot copy themselves.
 - **Loot:** decided when a chest is opened. Both sides walk through the same shuffled sequence.
 - **Hero:** carries up to 6 modules; they count only once brought home. Death drops them. Bringing the hero back costs more each time and takes a place in the main base queue.
@@ -44,4 +49,4 @@ The brief is `../gungrid-game-design-prompt.md`. This lists what the prototype d
 - **Simulation:** 30 ticks per second, seeded. Same seed and commands give the same match on Windows and Linux, x64 and ARM64, as long as the rules are the same. `SimMath` replaces the system's sine, arctangent and powers for this; `.github/workflows/determinism.yml` checks it.
 - **Colours:** shaders output exact 16-colour Tandy values. Interface lines also use one extra dark grey (#333333).
 
-**Not in this build:** drones, time bubble, minelayer, melee, medic, auto-buffs, luck, merchant's favor, campaign, other factions, procedural maps, music, generated art and voices.
+**Not in this build:** drones, minelayer, melee, auto-buffs, luck, merchant's favor, campaign, other factions, procedural maps, music, generated art and voices.

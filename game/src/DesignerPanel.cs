@@ -324,6 +324,8 @@ public sealed class DesignerPanel(Main m)
         var guns = s.Mounts.GroupBy(g => (g.Def.DamageType, MathF.Round(g.Range, 1))).ToList();
         for (int i = 0; i < Math.Min(guns.Count, 3); i++)
             ui.Text(x, y + row++ * 10, i == 2 && guns.Count > 3 ? $"and {guns.Count - 2} more kinds" : $"{guns[i].Count()}x{Code(guns[i].First().Def)} {guns[i].Sum(g => g.Dps):0}dps rng {guns[i].Key.Item2:0.#}", Pal.Shot(guns[i].Key.DamageType));
+        if (s.HealMax > 0) ui.Text(x, y + row++ * 10, $"Heals {s.HealRate:0}/s, {s.HealMax:0}", Pal.LGreen);
+        if (s.BubbleMax > 0) ui.Text(x, y + row++ * 10, $"Bubble {s.BubbleMax:0}s rng {s.BubbleRadius:0.#}", Pal.LBlue);
         string extra = string.Join(" ", new[] { s.Stealth ? "Cloak" : "", s.DetectRange > 0 ? "Detector" : "", s.ReplicateSeconds > 0 ? "Copies" : "", s.Anchor ? "Anchor" : "", s.SightBonus > 0 ? $"Sight+{s.SightBonus:0}" : "" }.Where(e => e != ""));
         if (extra != "") ui.Text(x, y + row++ * 10, extra, Pal.LGreen);
         return row;
@@ -388,7 +390,7 @@ public sealed class DesignerPanel(Main m)
         ModuleKind.Passive => d.Effect switch
         {
             Effect.Multishot => "x2", Effect.Rate => "FR", Effect.Velocity => "VE", Effect.Range => "RN", Effect.Chain => "CH", Effect.Crit => "CR", Effect.Homing => "HO", Effect.Pierce => "PI",
-            Effect.Crossfire => "XF", Effect.Shield => "SH", Effect.Servo => "SV", Effect.Stealth => "CL", Effect.Detect => "DE", Effect.Sight => "SE", Effect.Anchor => "AN", _ => "RE",
+            Effect.Crossfire => "XF", Effect.Shield => "SH", Effect.Servo => "SV", Effect.Stealth => "CL", Effect.Detect => "DE", Effect.Sight => "SE", Effect.Anchor => "AN", Effect.Medic => "ME", Effect.Bubble => "TB", _ => "RE",
         },
         ModuleKind.Body => d.Body switch { BodyType.Walking => d.Id == "body_hero" ? "HE" : "WA", BodyType.Driving => "RO", BodyType.Flying => "FY", _ => "BU" },
         _ => "",

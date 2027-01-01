@@ -234,8 +234,14 @@ public sealed class Hud(Main m)
             var d = s.Design.Stats; float k = s.DamageMul * (s.Locked ? World.LockDamage : 1);
             ui.Text(x, y + 18, $"DPS F{d.DisplayDps(0) * k:0} R{d.DisplayDps(1) * k:0} B{d.DisplayDps(2) * k:0} L{d.DisplayDps(3) * k:0}" + (s.Mounts.Any(g => g.Omni) ? $" +{s.Mounts.Where(g => g.Omni).Sum(g => g.Dps) * s.DamageMul:0} all round" : "") + (s.Mounts.Length > 0 ? $"  Range {s.Mounts.Max(g => g.Range):0.#}" : ""), Pal.Grey);
             ui.Text(x, y + 28, $"Speed {s.Speed:0.0}  Cap {s.Cap}" + (s.Locked ? "  LOCKED" : s.LockProgress > 0 ? "  Locking" : "") + (s.Order.Type == OrderType.Sneak ? s.Order.Arrived ? "  In ambush" : "  Sneaking" : s.Order.Type == OrderType.Hold ? "  Holding" : "") + (d.Stealth ? "  Cloak" : "") + (d.DetectRange > 0 ? "  Detector" : "") + (s.ReplicateSeconds > 0 ? $"  Copy {s.ReplicateTimer:0}s" : ""), Pal.Grey);
+            if (s.Support && (s.Team == m.Me || m.W.Allied(s.Team, m.Me)))
+            {
+                float cy = y + (s.Kind == Kind.Hero ? 48 : 38);
+                string State(bool on, bool waits) => on ? "ON" : waits ? "empty" : "ready";
+                ui.Text(x, cy, (s.HealMax > 0 ? $"Repair {s.HealCharge:0}/{s.HealMax:0} {State(s.PatientId != 0, s.HealWaits)}" : "") + (s.HealMax > 0 && s.BubbleMax > 0 ? "  " : "") + (s.BubbleMax > 0 ? $"Bubble {s.BubbleCharge:0.0}/{s.BubbleMax:0}s {State(s.BubbleOn, s.BubbleWaits)}" : ""), s.PatientId != 0 || s.BubbleOn ? Pal.LGreen : s.HealWaits || s.BubbleWaits ? Pal.Yellow : Pal.Grey);
+            }
             if (s.Kind == Kind.Hero) ui.Text(x, y + 38, $"Hero: health x{m.W.Teams[s.Team].HeroHp:0.0} damage x{m.W.Teams[s.Team].HeroDamage:0.0}", Pal.Grey);
-            if (s.Carried.Count > 0) ui.Text(x, y + 48, Ui.Wrap("Carrying " + string.Join(", ", s.Carried.Select(c => c.Def.Name)) + ". Return to base.", (int)(w / 6)), Pal.Yellow);
+            if (s.Carried.Count > 0) ui.Text(x, y + (s.Support ? 58 : 48), Ui.Wrap("Carrying " + string.Join(", ", s.Carried.Select(c => c.Def.Name)) + ". Return to base.", (int)(w / 6)), Pal.Yellow);
         }
         if (s.Team == m.Me && s.IsBuilding && s.Production.Count > 0)
         {
@@ -297,7 +303,7 @@ public sealed class Hud(Main m)
 
         if (mine.Any(e => e.Mobile))
         {
-            if (mine.Any(e => e.Mounts.Length > 0)) Add(Key.A, "ATTK", "Attack-move: go there and fight anything on the way", () => m.Cursor = Main.Mode.AttackMove, on: m.Cursor == Main.Mode.AttackMove, c: Pal.LRed);
+            if (mine.Any(e => e.Mounts.Length > 0 || e.Aide)) Add(Key.A, "ATTK", "Attack-move: go there and fight anything on the way", () => m.Cursor = Main.Mode.AttackMove, on: m.Cursor == Main.Mode.AttackMove, c: Pal.LRed);
             Add(Key.S, "STOP", "Stop", () => m.Send(new() { Type = CommandType.Stop, Units = ids }));
             Add(Key.D, "HOLD", "Stand here, turn and fire at anything in range. Never chases, so nobody lures these units away. Any other order ends it.", () => m.Send(new() { Type = CommandType.Hold, Units = ids }), on: mine.Where(e => e.Mobile).All(e => e.Order.Type == OrderType.Hold));
         }

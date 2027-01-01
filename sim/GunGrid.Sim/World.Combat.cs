@@ -11,7 +11,8 @@ public sealed partial class World
     static float Wrap(float a) { while (a > MathF.PI) a -= MathF.Tau; while (a < -MathF.PI) a += MathF.Tau; return a; }
     static float AngleTo(Vector2 a, Vector2 b) => SimMath.Atan2(b.Y - a.Y, b.X - a.X);
     static float Turn(float from, float to, float max) => Wrap(from + Math.Clamp(Wrap(to - from), -max, max));
-    static float SlowFactor(Entity e, float now) => now < e.SlowUntil ? 1 - e.Slow : 1;
+    /// <summary>Cold and bubbles do not add up: the stronger one counts.</summary>
+    float SlowFactor(Entity e) => Math.Min(Seconds < e.SlowUntil ? 1 - e.Slow : 1, e.Bubbled ? BubbleSlow : 1);
 
     /// <summary>Damage factor for shots at ground units standing higher than the shooter.</summary>
     public const float UphillDamage = 0.85f;
@@ -43,7 +44,7 @@ public sealed partial class World
         if (e.Kind == Kind.Hero && Tick - e.LastHitTick > 6 * TicksPerSecond) e.Hp = Math.Min(e.MaxHp, e.Hp + e.MaxHp * 0.02f * Dt);
         if (e.Team == Neutral && e.Kind == Kind.Unit && Tick - e.LastHitTick > 10 * TicksPerSecond) e.Hp = Math.Min(e.MaxHp, e.Hp + e.MaxHp * 0.05f * Dt);
 
-        if (e.ReplicateSeconds > 0 && e.Team < Neutral && e.Design != null)
+        if (e.ReplicateSeconds > 0 && e.Done && e.Team < Neutral && e.Design != null)
         {
             e.ReplicateTimer -= Dt;
             if (e.ReplicateTimer <= 0)
@@ -89,7 +90,7 @@ public sealed partial class World
 
     void StepCombat(Entity e)
     {
-        for (int i = 0; i < e.Cooldowns.Length; i++) e.Cooldowns[i] -= Dt * SlowFactor(e, Seconds);
+        for (int i = 0; i < e.Cooldowns.Length; i++) e.Cooldowns[i] -= Dt * SlowFactor(e);
         if (e.Order.Type == OrderType.Sneak) { e.TargetId = 0; return; }
 
         if (e.TargetId == 0) e.RousedBy = 0;
@@ -103,6 +104,7 @@ public sealed partial class World
             if (free) AimAt(e, target);
         }
 
+        if (e.PatientId != 0) return; // it heals
         bool hidden = e.Cloaked(Tick) && Tick - e.LastShotTick > AmbushTicks; // decided once, so every gun of the first volley counts
         // Each weapon picks its own target, so a surrounded unit fires in every direction it can.
         for (int i = 0; i < e.Mounts.Length; i++)
@@ -136,7 +138,7 @@ public sealed partial class World
             list.Add((d, o));
             if (!Wants(e, o, d)) continue;
             // Prefer close threats, then things that cannot shoot back.
-            float score = d + (o.Mounts.Length == 0 ? 6 : 0) + (o.Id == e.TargetId ? -1.5f : 0);
+            float score = d + (o.Mounts.Length == 0 && !o.Support ? 6 : 0) + (o.Id == e.TargetId ? -1.5f : 0);
             if (score < bestScore) { bestScore = score; best = o.Id; }
         }
         foreach (var (_, o) in list.OrderBy(t => t.d).ThenBy(t => t.o.Id).Take(10)) e.Nearby.Add(o.Id);
@@ -243,7 +245,7 @@ public sealed partial class World
     void AimAt(Entity e, Entity target)
     {
         float angle = AngleTo(e.Pos, target.Pos);
-        float rate = e.TurnRate * SlowFactor(e, Seconds);
+        float rate = e.TurnRate * SlowFactor(e);
         if (e.Design != null) e.AimDir = ChooseFacing(e.Design.Stats, e.AimDir, e.Facing, angle, rate, target.Body, EdgeDistance(e, target));
         e.Facing = Turn(e.Facing, angle - Math.Max(0, e.AimDir) * MathF.PI / 2, rate * Dt);
     }
@@ -319,18 +321,22 @@ public sealed partial class World
     bool MoveProjectile(Projectile p)
     {
         p.Prev = p.Pos;
-        p.Life -= Dt;
+        // Flight and life slow down alike, so a shot keeps its range and a shell its landing point.
+        p.Bubbled = InBubble(p);
+        float dt = p.Bubbled ? Dt * BubbleSlow : Dt;
+        p.Life -= dt;
         if (p.Lob)
         {
             if (p.Homing > 0 && p.Life > 0.05f && Closest(p, p.Goal, 3) is { } prey)
             {
                 // A guided shell bends its landing point toward the nearest target.
-                var off = prey.Pos - p.Goal; float step = p.Homing * 1.2f * Dt;
+                var off = prey.Pos - p.Goal; float step = p.Homing * 1.2f * dt;
                 p.Goal += off.Length() <= step ? off : Vector2.Normalize(off) * step;
                 p.Vel = (p.Goal - p.Pos) / p.Life;
             }
-            p.Pos += p.Vel * Dt;
+            p.Pos += p.Vel * dt;
             if (p.Life > 0) return true;
+            p.Bubbled |= InBubble(p);
             var struck = p.Chain > 0 ? Closest(p, p.Goal, p.Splash) : null;
             Explode(p, p.Goal, null);
             if (struck != null) ChainFrom(p, struck);
@@ -347,11 +353,12 @@ public sealed partial class World
             }
             if (best != null)
             {
-                float speed = p.Vel.Length(), a = Turn(SimMath.Atan2(p.Vel.Y, p.Vel.X), AngleTo(p.Pos, best.Pos), p.Homing * Dt);
+                float speed = p.Vel.Length(), a = Turn(SimMath.Atan2(p.Vel.Y, p.Vel.X), AngleTo(p.Pos, best.Pos), p.Homing * dt);
                 p.Vel = new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * speed;
             }
         }
-        p.Pos += p.Vel * Dt;
+        p.Pos += p.Vel * dt;
+        p.Bubbled |= InBubble(p);
 
         // Swept test, so fast shots cannot pass through a target between ticks. Nearest hit first.
         while (true)
@@ -431,6 +438,7 @@ public sealed partial class World
         if (mul <= 0) return;
         if (o.Body != BodyType.Flying && Map.HeightAt(o.Pos) > p.FromHeight) mul *= UphillDamage;
         if (!o.Done) mul *= 1.25f;
+        if (p.Bubbled) mul *= BubbleDamage;
         if (p.Team < Neutral) mul *= Options.Players[p.Team].Damage;
         float d = damage * mul;
         if (p.Team < Neutral) { Teams[p.Team].DamageDealt += d; if (!Options.Arena) TallyOf(p.Team, p.DesignId).Damage += d; if (PlanTally(p.Team, p.Plan) is { } k) k.Damage += d; }

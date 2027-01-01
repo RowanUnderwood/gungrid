@@ -245,14 +245,14 @@ public sealed class MatchLog
         {
             s.AppendLine();
             s.AppendLine($"## {Who(t.Index)}: designs by damage");
-            s.AppendLine("design | cost | built | lost | kills | damage per cost | parts");
-            s.AppendLine("---|---|---|---|---|---|---");
-            foreach (var (id, y) in t.Tallies.Where(k => k.Value.Built > 0 || k.Value.Damage > 0).OrderByDescending(k => k.Value.Damage).Take(8))
+            s.AppendLine("design | cost | built | lost | kills | damage per cost | healed | parts");
+            s.AppendLine("---|---|---|---|---|---|---|---");
+            foreach (var (id, y) in t.Tallies.Where(k => k.Value.Built > 0 || k.Value.Damage > 0 || k.Value.Healed > 0).OrderByDescending(k => k.Value.Damage).Take(8))
             {
                 var d = id == -1 ? t.HeroDesign : t.Designs.GetValueOrDefault(id);
                 string parts = d == null ? "(dismantled)" : string.Join(" ", d.Placements.GroupBy(p => p.Def.Id).Select(g => (g.Count() > 1 ? g.Count() + "x" : "") + g.Key[(g.Key.IndexOf('_') + 1)..]));
                 float spent = Math.Max(1, y.Cost) * Math.Max(1, y.Built);
-                s.AppendLine($"{(y.Name == "" ? id == -1 ? "Hero" : "other" : y.Name)} | {y.Cost} | {y.Built} | {y.Lost} | {y.Kills} (worth {y.KillValue}) | {(y.Cost == 0 ? $"{y.Damage:0} total" : $"{y.Damage / spent:0.0}")} | {parts}");
+                s.AppendLine($"{(y.Name == "" ? id == -1 ? "Hero" : "other" : y.Name)} | {y.Cost} | {y.Built} | {y.Lost} | {y.Kills} (worth {y.KillValue}) | {(y.Cost == 0 ? $"{y.Damage:0} total" : $"{y.Damage / spent:0.0}")} | {y.Healed:0} | {parts}");
             }
             int minutes = Math.Max(1, _w.Tick / 1800);
             s.AppendLine($"Bought for {_spent[t.Index]}: {(_bought[t.Index].Count == 0 ? "nothing" : string.Join(", ", _bought[t.Index].Select(b => (b.Value > 1 ? b.Value + "x " : "") + b.Key)))}. Sold {_sold[t.Index]}. Looted {t.ModulesFound} from {t.ChestsOpened} chests. Hero died {t.HeroDeaths} times. Orders per minute {_commands[t.Index] / minutes}. Idle worker time {_idleWorkerSeconds[t.Index]:0} worker-seconds.");

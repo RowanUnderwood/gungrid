@@ -56,6 +56,20 @@ public sealed class Entity
     /// <summary>Bit per side that currently detects this cloaked unit.</summary>
     public int DetectedBy;
 
+    // Medic and Time Bubble. They work by themselves until the charge is used up, and start again at a quarter of it.
+    public float HealMax, HealCharge, BubbleMax, BubbleCharge, BubbleRadius;
+    public bool BubbleOn;
+    /// <summary>Whom this unit heals at the moment, or 0. Its guns are silent meanwhile.</summary>
+    public int PatientId;
+    internal bool HealWait, BubbleWait; internal int LeaderId, BubbleSeen, HealedBy, HealedTick = -1000;
+    /// <summary>Empty: waits for a quarter of the charge.</summary>
+    public bool HealWaits => HealWait; public bool BubbleWaits => BubbleWait;
+    /// <summary>In an enemy's bubble this tick.</summary>
+    public bool Bubbled;
+    public bool Support => HealMax > 0 || BubbleMax > 0;
+    /// <summary>A support unit without guns. It keeps behind the armed units instead of leading.</summary>
+    public bool Aide => Support && Mounts.Length == 0 && Kind == Kind.Unit;
+
     // Workers
     public int Cargo; public bool CargoSilicon; public float WorkTimer; public int ResourceId;
     /// <summary>The base or depot this worker gathers around. 0: choose the nearest.</summary>
@@ -138,6 +152,8 @@ public sealed class Projectile
     public int Team, Source, DesignId, Plan, Chain, Pierce, FromHeight;
     public DamageType Type;
     public bool Lob, IgnoreShield, Crit;
+    /// <summary>In an enemy's bubble: slow, and weaker if it hits there.</summary>
+    public bool Bubbled;
     public float LobTotal;
     /// <summary>For drawing only: where the shot began, how far away its target was, and whether that was a flyer.</summary>
     public Vector2 From; public float AimDistance; public bool ToAir;
@@ -154,7 +170,7 @@ public sealed class Tally
 {
     public string Name = "";
     public int Built, Lost, Kills, Cost;
-    public float Damage;
+    public float Damage, Healed;
     /// <summary>Resource value of what it destroyed.</summary>
     public int KillValue;
 }

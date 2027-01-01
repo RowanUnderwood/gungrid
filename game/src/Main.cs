@@ -225,7 +225,7 @@ public sealed partial class Main : Node3D
             string? s = e.Type switch
             {
                 EventType.Shot => e.Damage.ToString().ToLowerInvariant(), EventType.Hit => "hit", EventType.Explosion => "blast", EventType.Death => "boom", EventType.Chain => "chain",
-                EventType.Crit => "crit", EventType.Chest => "chest", EventType.Pickup or EventType.Deposit when e.Team == Me => "pickup", EventType.Built or EventType.Produced when e.Team == Me => "built", _ => null,
+                EventType.Heal => "heal", EventType.Bubble => "bubble", EventType.Crit => "crit", EventType.Chest => "chest", EventType.Pickup or EventType.Deposit when e.Team == Me => "pickup", EventType.Built or EventType.Produced when e.Team == Me => "built", _ => null,
             };
             if (s != null) Sfx.Play(s, vol);
         }
@@ -807,6 +807,7 @@ public sealed partial class Main : Node3D
         if (_args.ContainsKey("surrender")) { Send(new() { Type = CommandType.Surrender }); Advance(); if (_args.GetValueOrDefault("open") == "plans") Plans.Open(); }
         if (_args.TryGetValue("battle", out var n)) TestBattle(int.Parse(n));
         if (_args.ContainsKey("stage")) Stage();
+        if (_args.ContainsKey("support")) TestSupport(float.Parse(_args["support"]));
         if (_args.ContainsKey("air")) TestAir();
         if (_args.TryGetValue("select", out var what))
             Select(W.Entities.Where(e => e.Team == Me && e.Kind.ToString().Equals(what, StringComparison.OrdinalIgnoreCase)).Select(e => e.Id));
@@ -820,6 +821,25 @@ public sealed partial class Main : Node3D
     }
 
     /// <summary>Puts building sites, an upgrade, mined-out nodes and units on a ramp next to the base, for pictures.</summary>
+    /// <summary>Two small armies with a medic and a bubble each, some seconds into their fight.</summary>
+    void TestSupport(float seconds)
+    {
+        Designer.Close();
+        var mid = new NVec(W.Map.Size / 2f);
+        Placement Put(string id, int x, int y) => new(Module.Create(0, ModuleDb.Get(id), new Rng(1)), x, y, 0);
+        for (int team = 0; team < 2; team++)
+        {
+            int k = team == 0 ? -1 : 1;
+            for (int i = 0; i < 6; i++) { var u = W.SpawnUnit(team, StressDesign(i), mid + new NVec(k * (4 + i % 2), (i - 2.5f) * 1.4f)); u.MaxHp = u.Hp *= 4; }
+            var aide = W.SpawnUnit(team, new Design(4, [Put("body_walk", 1, 1), Put("pas_medic", 1, 0), Put("pas_bubble", 0, 1)], "Mender"), mid + new NVec(k * 6.5f, 0));
+            aide.MaxHp = aide.Hp *= 4;
+            if (team == Me) Select([aide.Id]);
+            W.Submit(new() { Type = CommandType.AttackMove, Team = team, Units = [.. W.Entities.Where(e => e.Team == team).Select(e => e.Id)], X = mid.X - k * 6, Y = mid.Y });
+        }
+        for (int i = 0; i < seconds * World.TicksPerSecond; i++) Advance();
+        View!.Focus = mid;
+    }
+
     void Stage()
     {
         My.Carbon = My.Silicon = 9000;

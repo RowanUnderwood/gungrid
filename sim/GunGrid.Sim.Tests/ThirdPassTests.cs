@@ -132,10 +132,10 @@ public class ThirdPassTests
         Assert.Equal(0, Play(false).Teams[1].Tier3Tick);
     }
 
-    [Fact]
-    public void AnAiWaveOfCloakedUnitsSneaks()
+    [Theory, InlineData(1), InlineData(2), InlineData(3)]
+    public void AnAiWaveOfCloakedUnitsSneaks(int seed)
     {
-        var w = New(4); var bot = new Bot(w, 1, 4);
+        var w = New((ulong)seed); var bot = new Bot(w, 1, (ulong)seed);
         foreach (var e in w.Entities) if (e.Kind == Kind.Base && e.Team == 0) Sturdy(e);
         var wave = new List<Entity>();
         bool sneaked = false; float closest = 99;
@@ -211,7 +211,7 @@ public class ThirdPassTests
             while (w.Winner < 0)
             {
                 foreach (var b in bots) b.Step();
-                if (w.Seconds > 400) Do(w, CommandType.Surrender, []);
+                if (w.Seconds > 250) Do(w, CommandType.Surrender, []);
                 w.Step(); log.Step();
             }
             Assert.Equal((1, 0), (w.Winner, w.Surrendered));

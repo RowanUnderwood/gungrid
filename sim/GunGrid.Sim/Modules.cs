@@ -6,7 +6,7 @@ namespace GunGrid.Sim;
 public enum ModuleKind { Body, Connector, Weapon, Passive }
 public enum BodyType { Walking, Driving, Flying, Structure }
 public enum DamageType { Cannon, Flame, Acid, Ice, Artillery, Piercing, Flak }
-public enum Effect { None, Multishot, Rate, Velocity, Range, Chain, Crit, Homing, Pierce, Crossfire, Shield, Servo, Stealth, Detect, Replicate, Sight, Anchor }
+public enum Effect { None, Multishot, Rate, Velocity, Range, Chain, Crit, Homing, Pierce, Crossfire, Shield, Servo, Stealth, Detect, Replicate, Sight, Anchor, Medic, Bubble }
 
 /// <summary>A grid cell. +X is right, +Y is toward the rear, so the unit's front is -Y.</summary>
 public readonly record struct Cell(int X, int Y)
@@ -68,6 +68,9 @@ public sealed class ModuleDef
     public Effect Effect { get; init; }
     public float Value { get; init; }
     public bool Global { get; init; }
+    /// <summary>Medic: health it can restore. Bubble: seconds it lasts. Recharge: seconds from empty to full.</summary>
+    public float Charge { get; init; }
+    public float Recharge { get; init; }
     public string Tag { get; init; } = "";
 
     [JsonIgnore] public Cell[] Cells { get; private set; } = [];
