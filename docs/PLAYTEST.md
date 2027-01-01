@@ -87,7 +87,7 @@ Armies of equal cost, five guns, two bodies, 5 to 20 fighters, 720 fights each (
 - Not judged by a person yet: whether beam and ring are clear in a crowd, and whether the abilities feel right without a button.
 
 ## Open
-- The interface test failed in two of three runs with a window on 1 January 2027, on different checks each time, and passed in the runs after that. Cause not found.
+- The interface test that sometimes failed is fixed (1 January 2027); the faults were in the test, not in the game. Slow frames let an enemy fire before the check, and the real mouse moved the pointer during the test's clicks. The test now counts frames and hears only its own input. It passes at 9 frames per second and with `--stray=2`, which moves the mouse at random.
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
 - Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen.
 - The AI can still need long to break a passive opponent on some seeds (seed 1: 30.5 minutes).

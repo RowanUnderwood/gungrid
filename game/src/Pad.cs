@@ -266,8 +266,8 @@ public sealed class Pad
 
     bool Twice(JoyButton b)
     {
-        bool twice = _lastBumperButton == b && Time.GetTicksMsec() - _lastBumper < 400;
-        (_lastBumperButton, _lastBumper) = (b, Time.GetTicksMsec());
+        bool twice = _lastBumperButton == b && Main.Now - _lastBumper < 400;
+        (_lastBumperButton, _lastBumper) = (b, Main.Now);
         return twice;
     }
 

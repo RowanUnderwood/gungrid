@@ -225,7 +225,7 @@ public sealed partial class Main
         Check("an order is carried out", workers() > before);
         IEnumerable<int> Write(string text, bool all)
         {
-            void Key1(Key k, int unicode = 0, bool shift = false) { Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Unicode = unicode, ShiftPressed = shift, Pressed = true }); Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k }); }
+            void Key1(Key k, int unicode = 0, bool shift = false) { Input.ParseInputEvent(new InputEventKey { Device = Pad.TestDevice, Keycode = k, PhysicalKeycode = k, Unicode = unicode, ShiftPressed = shift, Pressed = true }); Input.ParseInputEvent(new InputEventKey { Device = Pad.TestDevice, Keycode = k, PhysicalKeycode = k }); }
             Key1(Key.Enter, shift: all); yield return 0;
             foreach (char c in text) Key1((Key)char.ToUpperInvariant(c), c);
             yield return 0; Snap("typing"); Key1(Key.Enter); yield return 0;

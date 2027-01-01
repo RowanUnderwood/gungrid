@@ -164,7 +164,8 @@ public sealed partial class Main : Node3D
     public override void _Process(double delta)
     {
         Updates.Step();
-        float dt = (float)Math.Min(delta, 0.1);
+        float dt = Scripted ? 1 / 60f : (float)Math.Min(delta, 0.1);
+        if (Scripted) _scriptMs += 1000 / 60.0;
         Pad.Process(dt);
         Net.Process();
         if (!Playing || View == null) { HoldMouse(); StepScript(); return; }
@@ -279,6 +280,11 @@ public sealed partial class Main : Node3D
 
     // ---- for the controller
     public bool Testing => _args.ContainsKey("scene");
+    /// <summary>The interface tests count frames, not time, so a slow or busy computer gives the same result.</summary>
+    static bool Scripted => _args.GetValueOrDefault("scene") is "ui" or "pad";
+    static double _scriptMs;
+    /// <summary>Milliseconds for double clicks and taps.</summary>
+    public static ulong Now => Scripted ? (ulong)_scriptMs : Time.GetTicksMsec();
     public bool HasFocus => Testing || GetWindow().HasFocus();
     /// <summary>A match is on and no screen covers it.</summary>
     public bool InWorld => Playing && View != null && !Designer.IsOpen && !Plans.IsOpen && !Over && (!Paused || W.Options.Arena && !_pauseShown);
@@ -377,6 +383,8 @@ public sealed partial class Main : Node3D
     public override void _Input(InputEvent ev)
     {
         if (Ui == null) return;
+        // A test hears only its own mouse and keys, not those of somebody using the computer meanwhile.
+        if (_script != null && !Pad.Feeding && ev.Device != Pad.TestDevice) return;
         if (ev is InputEventJoypadButton or InputEventJoypadMotion) { Pad.Feed(ev); return; }
         if (!Pad.Feeding && Pad.Other(ev)) return;
         if (Chat.Take(ev)) return;
@@ -469,8 +477,8 @@ public sealed partial class Main : Node3D
         {
             var e = Pick(b);
             if (e == null) { if (!ev.ShiftPressed) Sel.Clear(); return; }
-            bool twice = e.Id == _lastClickId && Time.GetTicksMsec() - _lastClickAt < 350;
-            _lastClickId = e.Id; _lastClickAt = Time.GetTicksMsec();
+            bool twice = e.Id == _lastClickId && Now - _lastClickAt < 350;
+            _lastClickId = e.Id; _lastClickAt = Now;
             if ((twice || ev.CtrlPressed) && e.Team == Me)
             {
                 var screen = new Rect2(Vector2.Zero, Ui.Size);
@@ -533,8 +541,8 @@ public sealed partial class Main : Node3D
             if (k.CtrlPressed || k.ShiftPressed) { Assign(Selected.Where(e => e.Team == Me).Select(e => e.Id), n, k.ShiftPressed); return; }
             Group(n).RemoveWhere(id => W.Find(id) == null);
             if (Group(n).Count == 0) return;
-            bool twice = _lastGroup == n && Time.GetTicksMsec() - _lastGroupAt < 350;
-            (_lastGroup, _lastGroupAt) = (n, Time.GetTicksMsec());
+            bool twice = _lastGroup == n && Now - _lastGroupAt < 350;
+            (_lastGroup, _lastGroupAt) = (n, Now);
             Select(Group(n));
             if (twice) Centre(Selected);
             return;
@@ -761,6 +769,7 @@ public sealed partial class Main : Node3D
     void TestSetup()
     {
         Sfx.Muted = true;
+        Input.UseAccumulatedInput = false; // or the engine merges the real mouse into the test's
         if (_args.TryGetValue("seed", out var s)) Seed = ulong.Parse(s); else Seed = 1;
         if (_args.TryGetValue("pad", out var look0)) GetTree().CreateTimer(0.05).Timeout += () => { Pad.Pretend(Enum.Parse<Family>(look0, true)); if (_args.TryGetValue("at", out var at0)) { var c = at0.Split(','); Pad.MoveTo(new(float.Parse(c[0]), float.Parse(c[1]))); } if (_args.TryGetValue("wheel", out var w0)) { Pad.Wheel.Open(Enum.Parse<Wheel.Kind>(w0, true)); if (_args.ContainsKey("page")) Pad.Wheel.Turn(1); Pad.Wheel.Point(Vector2.Up.Rotated(float.Parse(_args.GetValueOrDefault("pick", "0")) * MathF.Tau / 8)); } };
         if (_args.TryGetValue("size", out var z)) { var p = z.Split('x'); GetWindow().Size = new(int.Parse(p[0]), int.Parse(p[1])); }
@@ -898,11 +907,11 @@ public sealed partial class Main : Node3D
     void Mouse(Vector2 p, MouseButton b = MouseButton.None, bool down = true, bool shift = false)
     {
         var at = p * (GetWindow().Size.Y / Ui.Size.Y);
-        if (b == MouseButton.None) Input.ParseInputEvent(new InputEventMouseMotion { Position = at, GlobalPosition = at });
-        else Input.ParseInputEvent(new InputEventMouseButton { Position = at, GlobalPosition = at, ButtonIndex = b, Pressed = down, ShiftPressed = shift });
+        if (b == MouseButton.None) Input.ParseInputEvent(new InputEventMouseMotion { Device = Pad.TestDevice, Position = at, GlobalPosition = at });
+        else Input.ParseInputEvent(new InputEventMouseButton { Device = Pad.TestDevice, Position = at, GlobalPosition = at, ButtonIndex = b, Pressed = down, ShiftPressed = shift });
     }
 
-    void Press(Key k, bool ctrl = false) { Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = true, CtrlPressed = ctrl }); Input.ParseInputEvent(new InputEventKey { Keycode = k, PhysicalKeycode = k, Pressed = false }); }
+    void Press(Key k, bool ctrl = false) { Input.ParseInputEvent(new InputEventKey { Device = Pad.TestDevice, Keycode = k, PhysicalKeycode = k, Pressed = true, CtrlPressed = ctrl }); Input.ParseInputEvent(new InputEventKey { Device = Pad.TestDevice, Keycode = k, PhysicalKeycode = k, Pressed = false }); }
 
     static void Joy(JoyButton b, bool down) => Input.ParseInputEvent(new InputEventJoypadButton { Device = Pad.TestDevice, ButtonIndex = b, Pressed = down });
     static void Axis(JoyAxis a, float v) => Input.ParseInputEvent(new InputEventJoypadMotion { Device = Pad.TestDevice, Axis = a, AxisValue = v });
@@ -985,8 +994,8 @@ public sealed partial class Main : Node3D
         Select(workers.Select(e => e.Id)); yield return 0;
         double acc = 0; int tick = W.Tick; Axis(JoyAxis.TriggerRight, 1); yield return 0;
         check("right trigger opens the command wheel", Pad.Wheel is { IsOpen: true, What: Game.Wheel.Kind.Commands });
-        long t0 = (long)Time.GetTicksMsec(); tick = W.Tick; for (int i = 0; i < 12; i++) yield return 0;
-        acc = (Time.GetTicksMsec() - (ulong)t0) / 1000.0;
+        ulong t0 = Now; tick = W.Tick; for (int i = 0; i < 12; i++) yield return 0;
+        acc = (Now - t0) / 1000.0;
         check("time is slow while it is open", W.Tick - tick < acc * World.TicksPerSecond * 0.5);
         foreach (var _ in Tap(JoyButton.B)) yield return 0;
         Axis(JoyAxis.TriggerRight, 0); yield return 0;
@@ -1062,7 +1071,7 @@ public sealed partial class Main : Node3D
         check("Menu pauses", Paused);
         foreach (var _ in Tap(JoyButton.B)) yield return 0;
         check("B resumes", !Paused);
-        Input.ParseInputEvent(new InputEventMouseMotion { Position = new(100, 100), GlobalPosition = new(100, 100) }); yield return 0;
+        Input.ParseInputEvent(new InputEventMouseMotion { Device = Pad.TestDevice, Position = new(100, 100), GlobalPosition = new(100, 100) }); yield return 0;
         check("mouse motion moves the pointer but not the texts", Pad.Active && !Pad.Drives);
         Press(Key.F2); yield return 0;
         check("a key brings the keyboard texts back", !Pad.Active);
@@ -1198,7 +1207,7 @@ public sealed partial class Main : Node3D
         Press(Key.V); yield return 0; yield return 0; Skip(41);
         Check("factory is tier 2", fac.Tier == 2);
 
-        Select([crew[1].Id]); Press(Key.S); yield return 0; yield return 0; Skip(2); yield return 0;
+        Select([crew[1].Id]); yield return 0; Press(Key.S); yield return 0; yield return 0; Skip(2); yield return 0;
         Sel.Clear(); Press(Key.F4); yield return 0;
         Check("F4 selects idle workers", Sel.Contains(crew[1].Id));
         Sel.Clear(); yield return 0; foreach (var _ in Click(new(390, 6))) yield return 0;
@@ -1366,10 +1375,18 @@ public sealed partial class Main : Node3D
         return new(6, [P(i % 3 == 0 ? "body_walk" : "body_drive", 2, 3), P("con_i4", 1, 2), P(gun, 1, 1), P(gun, 2, 1), P("wpn_cannon", 3, 1), P(gun, 4, 1), P("pas_multi", 1, 3), P("pas_multi", 4, 3), P("pas_multi", 0, 2), P("pas_multi", 5, 2), P("pas_rate", 3, 3)]);
     }
 
+    /// <summary>--stray=30: moves the mouse about once in 30 frames, as somebody using the computer would. Tests must not care.</summary>
+    readonly Random _stray = new();
+
     void TestTick(double delta)
     {
         if (!_args.TryGetValue("scene", out var scene)) return;
         _testClock += delta; _frames++;
+        if (_args.TryGetValue("stray", out var every) && _stray.Next(int.Parse(every)) == 0)
+        {
+            var spot = new Vector2(_stray.Next(GetWindow().Size.X), _stray.Next(GetWindow().Size.Y));
+            Input.ParseInputEvent(new InputEventMouseMotion { Position = spot, GlobalPosition = spot });
+        }
         if (scene is "ui" or "pad" or "net" or "share" or "update" or "updated") return;
         if (scene is "stress" or "load")
         {
