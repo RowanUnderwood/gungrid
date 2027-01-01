@@ -172,7 +172,7 @@ public sealed partial class World
                     float a = i * 2.39996f, r = gap * 0.55f * MathF.Sqrt(i);
                     var p = Vector2.Clamp(pos + new Vector2(SimMath.Cos(a), SimMath.Sin(a)) * r, new(0.6f), new(Map.Size - 0.6f));
                     if (!Map.LineClear(pos, p, group[i].Body)) p = pos;
-                    bool attack = c.Type == CommandType.AttackMove && group[i].Mounts.Length > 0;
+                    bool attack = c.Type == CommandType.AttackMove && (group[i].Mounts.Length > 0 || group[i].Aide);
                     // Workers have nothing to silence; as with a move, they look for work on arrival.
                     bool sneak = c.Type == CommandType.Sneak && group[i].Kind != Kind.Worker;
                     SetOrder(group[i], new Order { Type = attack ? OrderType.AttackMove : sneak ? OrderType.Sneak : OrderType.Move, Pos = p, Pace = pace }, c.Queue);
@@ -187,7 +187,7 @@ public sealed partial class World
 
             case CommandType.Attack:
                 if (Find(c.Target) is { } target && Hostile(c.Team, target) && CanSee(c.Team, target))
-                    foreach (var e in Mine(c, e => e.Mounts.Length > 0)) SetOrder(e, new Order { Type = OrderType.Attack, Target = target.Id }, c.Queue);
+                    foreach (var e in Mine(c, e => e.Mounts.Length > 0 || e.Aide)) SetOrder(e, e.Aide ? new Order { Type = OrderType.AttackMove, Pos = target.Pos } : new Order { Type = OrderType.Attack, Target = target.Id }, c.Queue);
                 break;
 
             case CommandType.Stop:

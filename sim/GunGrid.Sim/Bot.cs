@@ -121,8 +121,18 @@ public static class DesignSearch
         }
         float hp = s.MaxHp + s.MaxShield * 1.4f;
         float speed = s.Body == BodyType.Structure ? 1 : (s.Body == BodyType.Flying ? 1.25f : 1) * (0.7f + 0.3f * Math.Min(1.4f, s.Speed / 2.6f));
-        float extra = 1 + (s.Stealth ? 0.15f : 0) + (s.DetectRange > 0 ? 0.05f : 0) + (s.SightBonus > 0 ? 0.04f : 0) + (s.Anchor ? 0.2f : 0) + (s.ReplicateSeconds > 0 ? 0.3f : 0);
+        float extra = 1 + (s.Stealth ? 0.15f : 0) + (s.DetectRange > 0 ? 0.05f : 0) + (s.SightBonus > 0 ? 0.04f : 0) + (s.Anchor ? 0.2f : 0) + (s.ReplicateSeconds > 0 ? 0.3f : 0) + (s.BubbleMax > 0 ? 0.15f : 0);
+        if (s.HealMax > 0) extra *= 0.9f; // healing keeps the guns silent, so a medic is better off without them
         return MathF.Sqrt((main + rest * 0.3f) * hp) * speed * extra / SimMath.Pow(60 + s.Carbon + s.Silicon * 1.3f, 0.55f);
+    }
+
+    /// <summary>Value of a support unit without guns for its price.</summary>
+    public static float SupportScore(Design d)
+    {
+        var s = d.Stats;
+        if (s.Mounts.Length > 0 || !s.Support || s.Body == BodyType.Structure) return 0;
+        float power = s.HealMax / 400 + s.BubbleMax / 5 + (s.HealMax > 0 && s.BubbleMax > 0 ? 0.3f : 0);
+        return power * MathF.Sqrt(s.MaxHp + s.MaxShield * 1.4f) * (0.7f + 0.3f * Math.Min(1.4f, s.Speed / 2.6f)) / SimMath.Pow(60 + s.Carbon + s.Silicon * 1.3f, 0.55f);
     }
 }
 
@@ -138,7 +148,7 @@ public sealed partial class Bot
     readonly int _workers, _firstWave;
     readonly float _shopping, _firstAttack;
     readonly HashSet<Vector2> _looted = [];
-    int _wave, _launchCap, _main, _second, _turret, _lastDesignTick = -99999, _poolSeen = -1, _lastWaveTick;
+    int _wave, _launchCap, _main, _second, _turret, _mender, _lastDesignTick = -99999, _poolSeen = -1, _lastWaveTick;
     bool _attacking;
     HashSet<int> _strike = [];
     readonly HashSet<int> _claimed = [];
@@ -376,6 +386,7 @@ public sealed partial class Bot
 
     // ---------------------------------------------------------------- designs
 
+    int _saves, _saveTick = -1;
     IEnumerator<int>? _search; // under way, some of it each tick
 
     void Designs()
@@ -401,17 +412,24 @@ public sealed partial class Bot
     {
         foreach (int i in Improve(_main, grid, false, 1.2f, first ? 1 : 0, id => _main = id)) yield return i;
         if (first) yield break;
+        if (Fighters() >= FightersPerMender) foreach (int i in Improve(_mender, grid, false, 1.3f, 0, id => _mender = id, support: true)) yield return i;
         if (_t.Modules.Values.Count(o => o.State == ModuleState.Pool && o.Module.Def.Kind == ModuleKind.Weapon) > 0) foreach (int i in Improve(_second, small, false, 1.3f, 0, id => _second = id)) yield return i;
         else if (_w.Seconds > 150) foreach (int i in Improve(_turret, 4, true, 1.5f, 0, id => _turret = id)) yield return i;
     }
 
     /// <summary>Searches for a better version of a design using its own modules plus the pool.</summary>
-    IEnumerable<int> Improve(int id, int grid, bool structure, float needed, int reserve, Action<int> done)
+    IEnumerable<int> Improve(int id, int grid, bool structure, float needed, int reserve, Action<int> done, bool support = false)
     {
+        Func<Design, float> value = support ? DesignSearch.SupportScore : Value;
         var old = _t.Designs.GetValueOrDefault(id);
         var mods = _t.Modules.Values.Where(o => !_claimed.Contains(o.Module.Uid)).Where(o => o.State == ModuleState.Pool || (old != null && o.State == ModuleState.Used && o.DesignId == id)).Select(o => o.Module).ToList();
         if (reserve > 0) { var g = mods.Where(m => m.Def.Kind == ModuleKind.Weapon).Skip(1).FirstOrDefault(); if (g != null) mods.Remove(g); }
-        List<Placement>? best = null; float score = old == null || old.GridSize > grid ? 0 : Value(old) * needed;
+        List<Placement>? best = null; float score = old == null || old.GridSize > grid ? 0 : value(old) * needed;
+        if (support)
+        {
+            mods.RemoveAll(m => m.Def.Kind == ModuleKind.Weapon || (m.Def.Kind == ModuleKind.Passive && !m.Def.Global));
+            if (!mods.Any(m => m.Def.Effect is Effect.Medic or Effect.Bubble)) yield break;
+        }
         var bodies = mods.Where(m => m.Def.Kind == ModuleKind.Body && (m.Def.Body == BodyType.Structure) == structure).ToList();
         if (id == _main && old != null && !structure)
         {
@@ -426,16 +444,19 @@ public sealed partial class Bot
         foreach (var body in bodies)
         {
             List<Placement>? b = null;
-            foreach (int i in DesignSearch.Search(mods, body, grid, 160, grid switch { 4 => 9, 6 => 14, _ => 20 }, _rng, Value, null, 40, x => b = x)) yield return i;
+            foreach (int i in DesignSearch.Search(mods, body, grid, 160, grid switch { 4 => 9, 6 => 14, _ => 20 }, _rng, value, null, 40, x => b = x)) yield return i;
             yield return 160;
             if (b == null) continue;
-            float s = Value(new Design(grid, b));
+            float s = value(new Design(grid, b));
             if (s > score) { score = s; best = b; }
         }
         if (best == null) yield break;
         _claimed.UnionWith(best.Select(p => p.Module.Uid)); // saved next tick, so keep the other searches away from them
-        Do(new() { Type = CommandType.SaveDesign, Arg = old == null ? 0 : id, Grid = grid, Text = structure ? "Bulwark" : "Mk " + (_w.Tick / 1800 + 1), Layout = [.. best.Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot))] });
-        if (old == null) done(_w.PeekDesignId);
+        Do(new() { Type = CommandType.SaveDesign, Arg = old == null ? 0 : id, Grid = grid, Text = support ? "Mender" : structure ? "Bulwark" : "Mk " + (_w.Tick / 1800 + 1), Layout = [.. best.Select(p => new LayoutItem(p.Module.Uid, p.X, p.Y, p.Rot))] });
+        if (old != null) yield break;
+        // Two new designs can go out on one tick; they are numbered in that order.
+        _saves = _saveTick == _w.Tick ? _saves + 1 : 0; _saveTick = _w.Tick;
+        done(_w.PeekDesignId + _saves);
     }
 
     /// <summary>Design score, weighted by how well its guns suit the enemy units seen so far.</summary>
@@ -449,6 +470,10 @@ public sealed partial class Bot
         for (int b = 0; b < 4; b++) fit += _seen[b] / seen * d.Stats.Mounts.Sum(m => m.Dps * ModuleDb.Multiplier(m.Def.DamageType, (BodyType)b)) / dps;
         return s * SimMath.Pow(Math.Max(0.1f, fit), 1.5f);
     }
+
+    const int FightersPerMender = 5;
+    int Fighters() => Own(Kind.Unit).Count(e => e.Mounts.Length > 0);
+    int Menders() => Own(Kind.Unit).Count(e => e.Aide) + Own(Kind.Factory).Sum(f => f.Production.Count(i => i == _mender));
 
     void Production()
     {
@@ -469,6 +494,7 @@ public sealed partial class Bot
             var options = new[] { _main, _second }.Where(i => _t.Designs.TryGetValue(i, out var d) && d.GridSize <= World.GridForTier(f.Tier)).ToList();
             if (options.Count == 0) continue;
             int pick = options[options.Count > 1 && _rng.Next(3) == 0 ? 1 : 0];
+            if (next == null && _t.Designs.TryGetValue(_mender, out var aide) && aide.GridSize <= World.GridForTier(f.Tier) && (Menders() + 1) * FightersPerMender <= Fighters()) pick = _mender;
             var s = _t.Designs[pick].Stats;
             if (next != null && pick != _main && (_t.Carbon < s.Carbon + next.Carbon || _t.Silicon < s.Silicon + next.Silicon))
             {
@@ -637,7 +663,7 @@ public sealed partial class Bot
 
         // Once an attack on the base has failed: first outlying buildings, then a larger army by another way with other units.
         var prey = _fails > 0 ? Outlying() : null;
-        if (_fails > 0 && prey == null && _scout == 0 && _w.Tick - _lastWaveTick is > 300 and < 340 && army.OrderByDescending(e => e.Speed).FirstOrDefault() is { } runner)
+        if (_fails > 0 && prey == null && _scout == 0 && _w.Tick - _lastWaveTick is > 300 and < 340 && army.Where(e => !e.Aide).OrderByDescending(e => e.Speed).FirstOrDefault() is { } runner)
         {
             _scout = runner.Id;
             var look = _many ? [.. _enemyOutposts.OrderBy(p => Vector2.Distance(p, _enemy)).Take(4)] : _enemyOutposts;

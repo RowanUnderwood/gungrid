@@ -151,3 +151,32 @@ public class TeamAiTests
         Assert.Equal(3, heard);
     }
 }
+
+public class MenderTests
+{
+    [Fact]
+    public void TheAiKeepsItsMedicsApartFromItsFighters()
+    {
+        int menders = 0;
+        foreach (ulong seed in new ulong[] { 1, 2, 3 })
+        {
+            var w = new World(new WorldOptions { Seed = seed }); var bots = new[] { new Bot(w, 0, seed), new Bot(w, 1, seed) };
+            foreach (var t in w.Teams) { w.Give(t, "pas_medic", 9); w.Give(t, "body_walk", 9); }
+            int most = 0;
+            while (w.Winner < 0 && w.Seconds < 720)
+            {
+                foreach (var b in bots) b.Step();
+                w.Step();
+                if (w.Tick % 30 != 0) continue;
+                foreach (var t in w.Teams)
+                {
+                    var army = w.Entities.Where(e => e.Team == t.Index && e.Kind == Kind.Unit).ToList();
+                    most = Math.Max(most, army.Count(e => e.Aide));
+                    Assert.True(army.Count(e => e.Aide) <= 4, $"{army.Count(e => e.Aide)} of {army.Count} at {w.Seconds:0}");
+                }
+            }
+            if (most > 0) menders++;
+        }
+        Assert.True(menders >= 2);
+    }
+}

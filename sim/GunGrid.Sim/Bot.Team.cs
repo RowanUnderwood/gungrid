@@ -134,8 +134,9 @@ public sealed partial class Bot
     {
         foreach (var (id, d) in _t.Designs)
         {
-            if (id == _main || id == _second || id == _turret) continue;
+            if (id == _main || id == _second || id == _turret || id == _mender) continue;
             if (d.Body == BodyType.Structure) { if (!_t.Designs.ContainsKey(_turret)) _turret = id; }
+            else if (d.Stats.Mounts.Length == 0) { if (d.Stats.Support && !_t.Designs.ContainsKey(_mender)) _mender = id; }
             else if (!_t.Designs.ContainsKey(_main)) _main = id;
             else if (!_t.Designs.ContainsKey(_second)) _second = id;
         }

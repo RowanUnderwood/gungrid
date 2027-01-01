@@ -297,7 +297,7 @@ public sealed class Hud(Main m)
 
         if (mine.Any(e => e.Mobile))
         {
-            if (mine.Any(e => e.Mounts.Length > 0)) Add(Key.A, "ATTK", "Attack-move: go there and fight anything on the way", () => m.Cursor = Main.Mode.AttackMove, on: m.Cursor == Main.Mode.AttackMove, c: Pal.LRed);
+            if (mine.Any(e => e.Mounts.Length > 0 || e.Aide)) Add(Key.A, "ATTK", "Attack-move: go there and fight anything on the way", () => m.Cursor = Main.Mode.AttackMove, on: m.Cursor == Main.Mode.AttackMove, c: Pal.LRed);
             Add(Key.S, "STOP", "Stop", () => m.Send(new() { Type = CommandType.Stop, Units = ids }));
             Add(Key.D, "HOLD", "Stand here, turn and fire at anything in range. Never chases, so nobody lures these units away. Any other order ends it.", () => m.Send(new() { Type = CommandType.Hold, Units = ids }), on: mine.Where(e => e.Mobile).All(e => e.Order.Type == OrderType.Hold));
         }

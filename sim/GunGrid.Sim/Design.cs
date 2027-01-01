@@ -88,6 +88,9 @@ public sealed class DesignStats
     public BodyType Body;
     public float MaxHp, MaxShield, Speed, TurnRate, Weight, WeightLimit, Radius, DetectRange, ReplicateSeconds, SightBonus, BuildSeconds;
     public bool Stealth, Anchor, SeesUp;
+    /// <summary>Medic: health per second, and how much until it is empty. Bubble: radius, and seconds until it is empty. Recharge is per second.</summary>
+    public float HealRate, HealMax, HealRecharge, BubbleRadius, BubbleMax, BubbleRecharge;
+    public bool Support => HealMax > 0 || BubbleMax > 0;
     public int Carbon, Silicon, Cap;
     public Mount[] Mounts = [];
     /// <summary>For each placement, the ids of the connector groups it belongs to. Group 0 is the body.</summary>
@@ -283,6 +286,8 @@ public sealed class Design
                 case Effect.Sight: s.SightBonus += d.Value; s.SeesUp = true; break;
                 case Effect.Anchor: s.Anchor = true; break;
                 case Effect.Detect: s.DetectRange = Math.Max(s.DetectRange, d.Value); break;
+                case Effect.Medic: s.HealRate += d.Value; s.HealMax += d.Charge; s.HealRecharge += d.Charge / d.Recharge; break;
+                case Effect.Bubble: s.BubbleRadius = s.BubbleMax == 0 ? d.Value : s.BubbleRadius + 0.5f; s.BubbleMax += d.Charge; s.BubbleRecharge += d.Charge / d.Recharge; break;
                 case Effect.Replicate: s.ReplicateSeconds = s.ReplicateSeconds == 0 ? d.Value : s.ReplicateSeconds * 0.6f; break;
             }
         }

@@ -139,6 +139,7 @@ public sealed partial class World
         if (Tick % 6 == 0) UpdateVision();
         if (_profile != null) { _profile.Vision += System.Diagnostics.Stopwatch.GetTimestamp() - at; at = System.Diagnostics.Stopwatch.GetTimestamp(); }
 
+        StepSupport();
         int count = Entities.Count; // entities created this tick start acting next tick
         for (int i = 0; i < count; i++)
         {
@@ -264,6 +265,7 @@ public sealed partial class World
         var e = Add(new Entity { Kind = Kind.Unit, Team = team, Pos = pos, Home = pos, Facing = facing, IsCopy = copy });
         ApplyDesign(e, d);
         e.Hp = e.MaxHp; e.Shield = e.MaxShield;
+        if (!copy) FillCharge(e);
         if (team < Neutral) foreach (var id in d.Placements.Select(p => p.Def.Id).Distinct()) Teams[team].Fielded[id] = Teams[team].Fielded.GetValueOrDefault(id) + 1;
         if (team < Neutral && !Options.Arena) { TallyOf(team, d.Id).Built++; if (PlanTally(team, d.Serial) is { } k) k.Built++; }
         return e;
@@ -275,6 +277,9 @@ public sealed partial class World
         e.Design = d; e.Body = s.Body; e.MaxHp = s.MaxHp; e.MaxShield = s.MaxShield; e.Speed = s.Speed; e.TurnRate = s.TurnRate;
         e.Radius = s.Radius; e.Cap = s.Cap; e.Stealth = s.Stealth; e.DetectRange = s.DetectRange;
         e.ReplicateSeconds = e.IsCopy ? 0 : s.ReplicateSeconds; e.ReplicateTimer = e.ReplicateSeconds;
+        // New modules come empty, so changing the hero's gear is no way to recharge.
+        e.HealMax = s.HealMax; e.HealCharge = Math.Min(e.HealCharge, e.HealMax); e.PatientId = 0;
+        e.BubbleMax = s.BubbleMax; e.BubbleCharge = Math.Min(e.BubbleCharge, e.BubbleMax); e.BubbleRadius = s.BubbleRadius; e.BubbleOn = false;
         SetMounts(e, s.Mounts); e.AimDir = -1;
         e.CanLock = s.Anchor; e.LockWanted = false; e.LockProgress = 0;
         e.Sight = (s.Body == BodyType.Flying ? 10 : 9) + s.SightBonus; e.SeesUp = s.SeesUp;
@@ -286,6 +291,7 @@ public sealed partial class World
         t.HeroId = e.Id; e.Groups = t.HeroGroups;
         EquipHeroStats(t, e);
         e.Hp = e.MaxHp; e.Shield = e.MaxShield;
+        FillCharge(e);
         return e;
     }
 
@@ -339,6 +345,7 @@ public sealed partial class World
         var b = AddBuilding(Kind.Turret, team, pos, 2, 0, buildTime);
         b.IsCopy = copy;
         ApplyDesign(b, d);
+        if (!copy) FillCharge(b);
         TallyOf(team, d.Id).Built++; if (PlanTally(team, d.Serial) is { } k) k.Built++;
         b.Hp = b.MaxHp * (buildTime > 0 ? 0.2f : 1); b.Radius = 1; b.Facing = AngleTo(b.Pos, new(Map.Size / 2f));
         return b;
@@ -488,6 +495,7 @@ public sealed partial class World
         {
             Mix(e.Id); Mix(BitConverter.SingleToInt32Bits(e.Pos.X)); Mix(BitConverter.SingleToInt32Bits(e.Pos.Y));
             Mix(BitConverter.SingleToInt32Bits(e.Hp)); Mix(BitConverter.SingleToInt32Bits(e.Facing));
+            if (e.Support) { Mix(BitConverter.SingleToInt32Bits(e.HealCharge)); Mix(BitConverter.SingleToInt32Bits(e.BubbleCharge)); }
         }
         foreach (var p in Projectiles) { Mix(BitConverter.SingleToInt32Bits(p.Pos.X)); Mix(BitConverter.SingleToInt32Bits(p.Pos.Y)); }
         foreach (var t in Teams) { Mix(t.Carbon); Mix(t.Silicon); Mix(t.LootCursor); Mix(t.Modules.Count); }

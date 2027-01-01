@@ -9,6 +9,7 @@ using GunGrid.Sim;
 // GunGrid.Headless record [seed] [folder] [sides]          AI against AI, written as a match log
 // GunGrid.Headless replay file [--from s] [--to s] [--step s]   runs a match log again; with a window, prints it in detail
 // GunGrid.Headless bait                                    one fast unit teases idle units toward a larger force, as in playtest 49958
+// GunGrid.Headless support [seeds] [module]                       armies of equal cost, with and without Medic and Time Bubble
 // GunGrid.Headless map [name]                              prints a map as text
 // GunGrid.Headless load [sides] [seed] [minutes]           time per tick with an AI for each player, such as 0011 or 01234567
 // GunGrid.Headless serve [port]                            playtest bridge
@@ -79,6 +80,7 @@ if (mode == "idle")
 }
 
 if (mode == "bait") { Bait.Run(); return; }
+if (mode == "support") { Support.Run(Int(1, 20), args.ElementAtOrDefault(2) ?? "pas_"); return; }
 
 if (mode == "load")
 {
