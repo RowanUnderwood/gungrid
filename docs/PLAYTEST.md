@@ -81,9 +81,13 @@ Armies of equal cost, five guns, two bodies, 5 to 20 fighters, 720 fights each (
 - In fights of 30 seconds or more the charge always ran out, in those under 10 seconds in 18% (medic) and 43% (bubble).
 - With both modules left out of the loot, the 300 reference seeds ended exactly as in 0.2.1.
 - 900 AI duels: 439 : 438 by side, 23 undecided, median 11.4 minutes (before 141 : 151 of 300, 8, 11.9). 300 matches 2 v 2: 138 : 149, 13 undecided (before 125 : 154, 21). Sieges broken: 55 of 60 (before 54).
+- First match with 0.3.0 on four computers (seed 65206, free-for-all on Vesta Cross, LAN, one person playing): 22:38, ping 3 ms on average, 16 at worst, no waits. Eleven Repair Beam scouts healed 2,900 health.
+- That match showed two faults, fixed in 0.3.1: a bunker with Self-Replicator could make its copy before it was built, and at the maximum module cap of 200 the message still asked for more depots.
+- 0.3.1 works on all the test computers.
 - Not judged by a person yet: whether beam and ring are clear in a crowd, and whether the abilities feel right without a button.
 
 ## Open
+- The interface test failed in two of three runs with a window on 1 January 2027, on different checks each time, and passed in the runs after that. Cause not found.
 - Not judged by a person: edge scrolling feel, economy pace, AI difficulty.
 - Linux build on a Steam Deck (LCD, docked, 29 December 2026): interface test passes; 200 units, up to 2,522 projectiles, 2.5 ms average, 5.9 ms worst. Not tried: Gaming Mode, built-in screen.
 - The AI can still need long to break a passive opponent on some seeds (seed 1: 30.5 minutes).
