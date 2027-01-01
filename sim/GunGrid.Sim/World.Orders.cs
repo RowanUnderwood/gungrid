@@ -412,7 +412,7 @@ public sealed partial class World
         string? problem = o.Build == "turret" && design == null ? "That design no longer exists" : BuildProblem(e.Team, o.Build, o.Pos, e.Id);
         if (problem != null) { Say(e.Team, problem); Finish(e); return null; }
         // Short of money or cap: wait at the site, so a queue of buildings survives a tight moment.
-        string? wait = t.Carbon < c || t.Silicon < s ? "Builder is waiting for resources" : design != null && t.CapUsed + design.Stats.Cap > t.CapMax ? "Module cap reached: build depots" : null;
+        string? wait = t.Carbon < c || t.Silicon < s ? "Builder is waiting for resources" : design != null && t.CapUsed + design.Stats.Cap > t.CapMax ? CapProblem(t) : null;
         if (wait != null) { if (Tick % 300 == e.Id % 300) Say(e.Team, wait); return null; }
         t.Carbon -= c; t.Silicon -= s;
         Entity b;

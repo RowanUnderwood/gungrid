@@ -66,7 +66,7 @@ public sealed partial class World
         if (e.Progress == 0)
         {
             // The module cap is reserved when work starts.
-            if (d != null && t.CapUsed + d.Stats.Cap > t.CapMax) { if (Tick % 300 == 0) Say(e.Team, "Module cap reached: build depots"); return; }
+            if (d != null && t.CapUsed + d.Stats.Cap > t.CapMax) { if (Tick % 300 == 0) Say(e.Team, CapProblem(t)); return; }
             if (d != null) t.CapUsed += d.Stats.Cap;
         }
         e.Progress += Dt * (d == null ? 1 : FactorySpeed(e.Tier));
@@ -92,6 +92,9 @@ public sealed partial class World
         if (e.Rally is { } r) Begin(u, u.Kind == Kind.Worker ? new Order { Type = OrderType.Move, Pos = r } : new Order { Type = OrderType.AttackMove, Pos = r });
         Events.Add(new(EventType.Produced, u.Pos, default, u.Id, u.Team));
     }
+
+    /// <summary>What to tell a player without room for another unit. Depots help only below the limit.</summary>
+    static string CapProblem(Team t) => t.CapMax < MaxCap ? "Module cap reached: build depots" : $"Maximum module cap of {MaxCap} reached";
 
     void StepTeams()
     {

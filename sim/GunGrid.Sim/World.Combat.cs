@@ -44,7 +44,7 @@ public sealed partial class World
         if (e.Kind == Kind.Hero && Tick - e.LastHitTick > 6 * TicksPerSecond) e.Hp = Math.Min(e.MaxHp, e.Hp + e.MaxHp * 0.02f * Dt);
         if (e.Team == Neutral && e.Kind == Kind.Unit && Tick - e.LastHitTick > 10 * TicksPerSecond) e.Hp = Math.Min(e.MaxHp, e.Hp + e.MaxHp * 0.05f * Dt);
 
-        if (e.ReplicateSeconds > 0 && e.Team < Neutral && e.Design != null)
+        if (e.ReplicateSeconds > 0 && e.Done && e.Team < Neutral && e.Design != null)
         {
             e.ReplicateTimer -= Dt;
             if (e.ReplicateTimer <= 0)

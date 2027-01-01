@@ -316,6 +316,61 @@ public class WorldTests
     }
 
     [Fact]
+    public void AnUnfinishedTurretDoesNotReplicate()
+    {
+        var w = New();
+        var t = w.Teams[0];
+        t.Carbon = t.Silicon = 5000;
+        int rep = w.Give(t, "pas_replicate", 1).Uid;
+        w.Submit(new Command { Type = CommandType.SaveDesign, Team = 0, Grid = 4, Layout = [new(Uid(t, "body_struct"), 1, 2, 0), new(rep, 1, 1, 0)] });
+        w.Step();
+        int worker = w.Entities.First(e => e.Kind == Kind.Worker && e.Team == 0).Id;
+        w.Submit(new Command { Type = CommandType.Build, Team = 0, Units = [worker], Text = "turret", Arg = t.Designs.Keys.Last(), X = 16, Y = 60 });
+        Entity? site = null;
+        for (int i = 0; i < 60 * World.TicksPerSecond && site == null; i++) { w.Step(); site = w.Entities.FirstOrDefault(e => e.Kind == Kind.Turret); }
+        Assert.NotNull(site);
+        Assert.False(site.Done);
+        // The builder leaves, and the site stays unfinished for longer than a copy takes.
+        w.Submit(new Command { Type = CommandType.Stop, Team = 0, Units = [worker] });
+        Run(w, site.ReplicateSeconds + 20);
+        Assert.False(site.Done);
+        Assert.Equal(1, w.Entities.Count(e => e.Kind == Kind.Turret));
+        // Once it stands, the full time runs from there.
+        w.Submit(new Command { Type = CommandType.Build, Team = 0, Units = [worker], Text = "depot", Target = site.Id });
+        for (int i = 0; i < 60 * World.TicksPerSecond && !site.Done; i++) w.Step();
+        Assert.True(site.Done);
+        Run(w, site.ReplicateSeconds - 2);
+        Assert.Equal(1, w.Entities.Count(e => e.Kind == Kind.Turret));
+        Run(w, 4);
+        Assert.Equal(2, w.Entities.Count(e => e.Kind == Kind.Turret));
+    }
+
+    [Theory]
+    [InlineData(0, "build depots")]
+    [InlineData(12, "Maximum module cap of 200")]
+    public void TheCapMessageAsksForDepotsOnlyWhenTheyHelp(int depots, string expected)
+    {
+        var w = New();
+        var t = w.Teams[0];
+        t.Carbon = t.Silicon = 5000;
+        var home = w.Find(t.BaseId)!;
+        for (int i = 0; i < depots; i++) w.Entities.Add(new Entity { Id = 90000 + i, Kind = Kind.Depot, Team = 0, Pos = home.Pos, Hp = 800, MaxHp = 800 });
+        w.Step();
+        Assert.Equal(depots == 0 ? 20 : World.MaxCap, t.CapMax);
+        home.Cap = World.MaxCap; // the cap is full
+        var said = new List<string>();
+        w.Submit(new Command { Type = CommandType.SaveDesign, Team = 0, Grid = 4, Layout = [new(Uid(t, "body_walk"), 1, 2, 0)] });
+        w.Step();
+        int design = t.Designs.Keys.Last();
+        var factory = w.Entities.FirstOrDefault(e => e.Kind == Kind.Factory && e.Team == 0);
+        if (factory == null) { factory = new Entity { Id = 91000, Kind = Kind.Factory, Team = 0, Tier = 1, Footprint = 3, Body = BodyType.Structure, Pos = home.Pos, Hp = 900, MaxHp = 900 }; w.Entities.Add(factory); }
+        factory.Production.Add(design);
+        for (int i = 0; i < 301; i++) { w.Step(); said.AddRange(w.Events.Where(e => e.Team == 0 && e.Text != null).Select(e => e.Text!)); }
+        Assert.Contains(said, s => s.Contains(expected));
+        if (depots > 0) Assert.DoesNotContain(said, s => s.Contains("build depots"));
+    }
+
+    [Fact]
     public void ASideWithNothingLeftCanRecover()
     {
         var w = New();
